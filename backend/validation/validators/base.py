@@ -1,7 +1,7 @@
 """Denetleyici hiyerarşisi.
 
 BaseValidator (soyut)
- ├── RequiredFieldsValidator, UnparsedValuesValidator, StudentIdentityValidator,
+ ├── RequiredFieldsValidator, UnparsedValuesValidator, OcrConfidenceValidator, StudentIdentityValidator,
  │   AcademicYearValidator, InternshipDatesValidator, WorkDaysValidator,
  │   EngineerCountValidator, HealthStatusValidator, InternshipConditionsValidator,
  │   SignatureValidator

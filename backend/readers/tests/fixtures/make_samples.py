@@ -76,14 +76,21 @@ def build_filled(
     stamped: bool = True,
     student_approved: bool = False,
     advisor_approved: bool = False,
+    font: str = FONT,
+    font_size: float = 7.5,
+    ink: tuple[float, float, float] = (0, 0, 0),
 ) -> bytes:
-    pdfmetrics.registerFont(TTFont("Arial", FONT))
+    """Şablonu doldurur. `font` el yazısı benzeri bir yazı tipi olursa OCR örnekleri için kullanılır."""
+    face = Path(font).stem
+    pdfmetrics.registerFont(TTFont(face, font))
     with pdfplumber.open(TEMPLATE) as pdf:
         page = pdf.pages[0]
         height = float(page.height)
         overlay = io.BytesIO()
         c = canvas.Canvas(overlay, pagesize=(float(page.width), height))
-        c.setFont("Arial", 7.5)
+        c.setFont(face, font_size)
+        c.setFillColorRGB(*ink)
+        c.setStrokeColorRGB(*ink)
 
         tables = page.find_tables()
         for table, section in zip(tables[:3], values, strict=True):
@@ -98,12 +105,12 @@ def build_filled(
                     x0, top, x1, _ = cells[i + 1]
                     for n, line in enumerate(lines):
                         # Hücreye sığmayan satırı küçült (taşarsa komşu hücreden okunur)
-                        size = 7.5
-                        while pdfmetrics.stringWidth(line, "Arial", size) > x1 - x0 - 5:
+                        size = font_size
+                        while pdfmetrics.stringWidth(line, face, size) > x1 - x0 - 5:
                             size -= 0.25
-                        c.setFont("Arial", size)
-                        c.drawString(x0 + 3, height - top - 9 - n * 8.5, line)
-                    c.setFont("Arial", 7.5)
+                        c.setFont(face, size)
+                        c.drawString(x0 + 3, height - top - 9 - n * (font_size + 1), line)
+                    c.setFont(face, font_size)
 
         words = page.extract_words()
         if health_option is not None:

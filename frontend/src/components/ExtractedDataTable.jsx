@@ -8,19 +8,60 @@ function format(field) {
   return String(value)
 }
 
-export function ExtractedDataTable({ fields }) {
+function ConfidenceCell({ value, threshold }) {
+  if (value === null || value === undefined) return <td className="muted">—</td>
+  const percent = Math.round(value * 100)
+  return (
+    <td className={value < threshold ? 'confidence-low' : 'confidence-ok'} title="TrOCR güven puanı">
+      %{percent}
+    </td>
+  )
+}
+
+// OCR ile okunan belgede her alanın yanında TrOCR güven puanı gösterilir.
+export function ExtractedDataTable({ fields, ocrText, threshold = 0.6 }) {
   if (!fields?.length) return <p className="muted">Belgeden okunan bilgi yok.</p>
+  const isOcr = fields.some((field) => field.confidence !== null && field.confidence !== undefined)
 
   return (
-    <table className="kv">
-      <tbody>
-        {fields.map((field) => (
-          <tr key={field.name}>
-            <th>{field.label}</th>
-            <td>{format(field)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <>
+      <table className="kv">
+        {isOcr && (
+          <thead>
+            <tr>
+              <th>Alan</th>
+              <th>Okunan değer</th>
+              <th>OCR güveni</th>
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {fields.map((field) => (
+            <tr key={field.name}>
+              <th>{field.label}</th>
+              <td>{format(field)}</td>
+              {isOcr && <ConfidenceCell value={field.confidence} threshold={threshold} />}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {isOcr && ocrText && Object.keys(ocrText).length > 0 && (
+        <details className="ocr-raw">
+          <summary>TrOCR ham çıktısı (düzeltme öncesi)</summary>
+          <table className="kv">
+            <tbody>
+              {Object.entries(ocrText).map(([cell, text]) => (
+                <tr key={cell}>
+                  <th>{cell}</th>
+                  <td>
+                    <code>{text}</code>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      )}
+    </>
   )
 }

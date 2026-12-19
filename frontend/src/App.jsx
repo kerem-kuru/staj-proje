@@ -5,6 +5,7 @@ import { useAuth } from './auth/useAuth'
 import { Layout } from './components/Layout'
 import { AdminDocumentDetail } from './pages/admin/AdminDocumentDetail'
 import { AdminDocuments } from './pages/admin/AdminDocuments'
+import { AdminReports } from './pages/admin/AdminReports'
 import { AdminStudents } from './pages/admin/AdminStudents'
 import { LoginPage } from './pages/LoginPage'
 import { NotFoundPage } from './pages/NotFoundPage'
@@ -36,6 +37,7 @@ export default function App() {
           <Route path="/yonetim/tamamlanan" element={<AdminDocuments key="tamamlanan" completed />} />
           <Route path="/yonetim/belgeler/:id" element={<AdminDocumentDetail />} />
           <Route path="/yonetim/ogrenciler" element={<AdminStudents />} />
+          <Route path="/yonetim/raporlar" element={<AdminReports />} />
         </Route>
       </Route>
       <Route path="*" element={<NotFoundPage />} />

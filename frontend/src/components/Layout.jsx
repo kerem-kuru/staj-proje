@@ -7,6 +7,7 @@ const LINKS = {
   [ROLES.ADMIN]: [
     { to: '/yonetim', label: 'Başvurular' },
     { to: '/yonetim/tamamlanan', label: 'Tamamlandı' },
+    { to: '/yonetim/raporlar', label: 'Raporlar' },
     { to: '/yonetim/ogrenciler', label: 'Öğrenci Veri Seti' },
   ],
 }

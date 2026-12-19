@@ -1,4 +1,5 @@
 import { api } from './client'
+import { blobErrorToJson, downloadFile } from './download'
 
 function asFormData(file, plan) {
   const form = new FormData()
@@ -7,6 +8,14 @@ function asFormData(file, plan) {
   form.append('plan_end', plan.end)
   plan.weekdays.forEach((day) => form.append('plan_weekdays', day))
   return form
+}
+
+async function download(url, params, fallbackName) {
+  try {
+    await downloadFile(url, params, fallbackName)
+  } catch (error) {
+    throw await blobErrorToJson(error)
+  }
 }
 
 export const documentsApi = {
@@ -20,12 +29,19 @@ export const documentsApi = {
   complete: (id) => api.post(`/documents/${id}/complete/`).then((r) => r.data),
   reject: (id, note) => api.post(`/documents/${id}/reject/`, { note }).then((r) => r.data),
   updateNote: (id, adminNote) => api.patch(`/documents/${id}/`, { admin_note: adminNote }).then((r) => r.data),
+  setGoogleForm: (id, formUrl) => api.put(`/documents/${id}/google-form/`, { form_url: formUrl }).then((r) => r.data),
+  submitGoogleForm: (id) => api.post(`/documents/${id}/google-form/submit/`).then((r) => r.data),
+  stats: (params = {}) => api.get('/documents/stats/', { params }).then((r) => r.data),
 
-  async download(id, filename) {
-    const response = await api.get(`/documents/${id}/download/`, { responseType: 'blob' })
-    const url = URL.createObjectURL(response.data)
-    const link = Object.assign(document.createElement('a'), { href: url, download: filename })
-    link.click()
-    URL.revokeObjectURL(url)
-  },
+  download: (id, filename) => download(`/documents/${id}/download/`, {}, filename),
+  downloadReport: (params = {}) => download('/documents/report/', params, 'basvuru-raporu.xlsx'),
+  // Döner: [[bölüm, öğrenci sayısı], ...]; her bölüm dosyada ayrı bir sayfadır.
+  downloadEk17: (params = {}) =>
+    download('/exports/ek17/', params, 'Ek-17.xlsx').then((headers) => {
+      try {
+        return JSON.parse(decodeURIComponent(headers?.['x-ek17-sheets'] ?? '[]'))
+      } catch {
+        return []
+      }
+    }),
 }

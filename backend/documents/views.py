@@ -1,5 +1,6 @@
 from django.db.models import QuerySet
-from django.http import FileResponse
+from django.http import FileResponse, HttpResponse
+from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, ValidationError
@@ -9,8 +10,13 @@ from rest_framework.response import Response
 from rest_framework.serializers import BaseSerializer
 
 from accounts.permissions import IsAdmin, IsStudent
+from documents.exceptions import DocumentLocked
+from internship_forms.google_forms import GoogleFormError
+from internship_forms.serializers import GoogleFormUrlSerializer
+from internship_forms.services import FormSubmissionService
 from students.models import StudentProfile
 
+from .filters import DocumentFilter
 from .models import Document
 from .policies import policy_for
 from .serializers import (
@@ -22,7 +28,7 @@ from .serializers import (
     RejectSerializer,
 )
 from .services.document_service import DocumentService
-from .workflow import DocumentStatus
+from .services.reporting import build_excel_report, build_statistics
 
 
 class DocumentViewSet(
@@ -32,7 +38,7 @@ class DocumentViewSet(
 ):
     """Öğrenci kendi belgelerini, admin tüm belgeleri görür. İş kuralları DocumentService'tedir."""
 
-    ADMIN_ACTIONS = {"partial_update", "complete", "reject"}
+    ADMIN_ACTIONS = {"partial_update", "complete", "reject", "google_form_submit", "stats", "report"}
     STUDENT_ACTIONS = {"create", "reupload", "engineer_department"}
 
     def get_permissions(self) -> list[BasePermission]:
@@ -43,21 +49,9 @@ class DocumentViewSet(
         return [IsAuthenticated()]
 
     def get_queryset(self) -> QuerySet[Document]:
-        queryset = Document.objects.select_related("student").prefetch_related("reports")
+        queryset = Document.objects.select_related("student", "google_form").prefetch_related("reports")
         queryset = policy_for(self.request.user).scope(queryset, self.request.user)
-        status_filter = self._status_param("status")
-        if status_filter:
-            queryset = queryset.filter(status=status_filter)
-        excluded = self._status_param("exclude_status")
-        if excluded:
-            queryset = queryset.exclude(status=excluded)
-        return queryset
-
-    def _status_param(self, name: str) -> str | None:
-        value = self.request.query_params.get(name)
-        if value and value not in DocumentStatus.values:
-            raise ValidationError({name: [f"Geçersiz statü: {value}"]})
-        return value
+        return DocumentFilter(self.request.query_params.dict()).apply(queryset)
 
     def get_serializer_class(self) -> type[BaseSerializer]:
         return DocumentDetailSerializer if self.action == "retrieve" else DocumentSerializer
@@ -114,6 +108,56 @@ class DocumentViewSet(
         serializer.is_valid(raise_exception=True)
         document = self._service().reject(self.get_object(), serializer.validated_data["note"])
         return self._detail_response(document)
+
+    # --- Google Form --------------------------------------------------------------
+
+    @action(detail=True, methods=["put"], url_path="google-form")
+    def google_form(self, request: Request, pk: str | None = None) -> Response:
+        """Form adresini doğrulayıp kaydeder. Geçersizse 400 döner; arayüz pop-up uyarı gösterir."""
+        document = self.get_object()
+        if not policy_for(request.user).can_modify(request.user, document):
+            raise DocumentLocked() if document.is_completed else DocumentLocked("Bu belgeyi değiştirme yetkiniz yok.")
+        serializer = GoogleFormUrlSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            FormSubmissionService().attach(document, serializer.validated_data["form_url"])
+        except GoogleFormError as exc:
+            raise ValidationError({"form_url": [str(exc)]}) from exc
+        return self._detail_response(document)
+
+    @action(detail=True, methods=["post"], url_path="google-form/submit")
+    def google_form_submit(self, request: Request, pk: str | None = None) -> Response:
+        """Yönetici: tamamlanmış belgenin bilgilerini forma şimdi (yeniden) gönderir."""
+        document = self.get_object()
+        submission = getattr(document, "google_form", None)
+        if submission is None:
+            raise ValidationError({"form_url": ["Öğrenci bu başvuru için Google Form adresi girmemiş."]})
+        if not document.is_completed:
+            raise ValidationError({"status": ["Form yalnızca Tamamlandı statüsündeki belge için gönderilir."]})
+        FormSubmissionService().submit(submission)
+        return self._detail_response(document)
+
+    # --- Yönetici raporları -----------------------------------------------------------
+
+    @action(detail=False, methods=["get"])
+    def stats(self, request: Request) -> Response:
+        """Filtrelenmiş başvuruların özet istatistikleri (liste ile aynı filtreler)."""
+        data = build_statistics(self.get_queryset())
+        data["departments"] = sorted(
+            StudentProfile.objects.order_by().values_list("department", flat=True).distinct()
+        )
+        return Response(data)
+
+    @action(detail=False, methods=["get"])
+    def report(self, request: Request) -> HttpResponse:
+        """Filtrelenmiş başvuruların Excel raporu (bulgular dahil)."""
+        content = build_excel_report(self.get_queryset())
+        response = HttpResponse(
+            content, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        filename = f"basvuru-raporu-{timezone.localdate():%Y%m%d}.xlsx"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return response
 
     @action(detail=True, methods=["get"])
     def download(self, request: Request, pk: str | None = None) -> FileResponse:

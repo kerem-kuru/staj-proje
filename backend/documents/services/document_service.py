@@ -1,6 +1,8 @@
 """Belge iş akışı: yükleme, denetim, yeniden yükleme, tamamlama, silme.
 
 View'lar yalnızca bu servisi çağırır; statü ve yetki kuralları burada uygulanır.
+Denetim (okuma + kurallar) ve Google Form gönderimi `Dispatcher` üzerinden çalışır:
+canlı sistemde arka plan işçisinde, testlerde istek içinde.
 """
 import logging
 from datetime import date
@@ -17,18 +19,31 @@ from validation.context import ValidationContext
 from validation.engine import ValidationEngine
 from validation.reports import create_reader_failure_report, create_report
 
+from internship_forms.services import FormSubmissionService
+
 from ..exceptions import DocumentLocked
 from ..models import Document
 from ..policies import policy_for
 from ..workflow import DocumentStatus
+from .processing import Dispatcher, get_dispatcher
 
 logger = logging.getLogger(__name__)
 
+UNEXPECTED_MESSAGE = "Belge işlenirken beklenmeyen bir hata oluştu. Lütfen belgeyi yeniden yükleyin."
+
 
 class DocumentService:
-    def __init__(self, reader: DocumentReader | None = None, engine: ValidationEngine | None = None) -> None:
+    def __init__(
+        self,
+        reader: DocumentReader | None = None,
+        engine: ValidationEngine | None = None,
+        dispatcher: Dispatcher | None = None,
+        forms: FormSubmissionService | None = None,
+    ) -> None:
         self._reader = reader or get_document_reader()
         self._engine = engine or ValidationEngine.default()
+        self._dispatcher = dispatcher or get_dispatcher()
+        self._forms = forms or FormSubmissionService()
 
     # --- Öğrenci işlemleri -----------------------------------------------
 
@@ -44,7 +59,7 @@ class DocumentService:
                 plan_end=plan_end,
                 plan_weekdays=plan_weekdays,
             )
-        return self.process(document)
+        return self._schedule(document)
 
     def reupload(
         self, user: User, document: Document, file: UploadedFile, plan_start: date, plan_end: date, plan_weekdays: list[int]
@@ -56,7 +71,7 @@ class DocumentService:
             document.save()
         if old_file_name:
             document.file.storage.delete(old_file_name)
-        return self.process(document)
+        return self._schedule(document)
 
     def set_engineer_department(self, user: User, document: Document, department: str) -> Document:
         self._ensure_can_modify(user, document)
@@ -66,33 +81,64 @@ class DocumentService:
 
     # --- Denetim ------------------------------------------------------------
 
+    def _schedule(self, document: Document) -> Document:
+        """Denetimi işçiye verir. Arka plan kipinde belge 'Yüklendi' statüsünde döner."""
+        self._dispatcher.dispatch(self.process_by_id, document.pk)
+        document.refresh_from_db()
+        return document
+
+    def process_by_id(self, document_id: int) -> Document | None:
+        document = Document.objects.select_related("student").filter(pk=document_id).first()
+        if document is None:  # işçi sıraya aldıktan sonra belge silinmiş olabilir
+            return None
+        return self.process(document)
+
     def process(self, document: Document) -> Document:
-        """Belgeyi okur, kurallara göre denetler ve sonuca göre statüsünü belirler."""
-        with transaction.atomic():
+        """Belgeyi okur, kurallara göre denetler ve sonuca göre statüsünü belirler.
+
+        Önce 'İnceleniyor' statüsü kaydedilir (arayüz ilerlemeyi görsün); okuma (OCR) işlem
+        dışında yapılır, sonuç tek bir işlemle yazılır.
+        """
+        if document.status == DocumentStatus.UPLOADED:
             document.transition_to(DocumentStatus.IN_REVIEW)
             document.save(update_fields=["status", "updated_at"])
+        elif document.status != DocumentStatus.IN_REVIEW:
+            return document  # zaten sonuçlanmış
 
-            try:
-                data = self._reader.read(document)
-            except ReaderError as exc:
-                logger.warning("Belge #%s okunamadı: %s", document.pk, exc)
-                create_reader_failure_report(document, str(exc), self._reader.name)
-                document.transition_to(DocumentStatus.REJECTED)
-                document.save(update_fields=["status", "updated_at"])
-                return document
+        try:
+            data = self._reader.read(document)
+        except ReaderError as exc:
+            logger.warning("Belge #%s okunamadı: %s", document.pk, exc)
+            return self._fail(document, str(exc), exc.reader_name or self._reader.name)
+        except Exception:
+            logger.exception("Belge #%s işlenirken beklenmeyen hata", document.pk)
+            return self._fail(document, UNEXPECTED_MESSAGE, self._reader.name)
 
-            result = self._engine.run(data, ValidationContext.for_document(document))
-            create_report(document, result, self._reader.name)
+        result = self._engine.run(data, ValidationContext.for_document(document))
+        with transaction.atomic():
+            create_report(document, result, data.read_method or self._reader.name)
             document.extracted_data = data.to_dict()
             document.transition_to(DocumentStatus.APPROVED if result.is_valid else DocumentStatus.REJECTED)
             document.save(update_fields=["status", "extracted_data", "updated_at"])
         return document
 
+    def _fail(self, document: Document, message: str, reader_name: str) -> Document:
+        with transaction.atomic():
+            create_reader_failure_report(document, message, reader_name)
+            document.transition_to(DocumentStatus.REJECTED)
+            document.save(update_fields=["status", "updated_at"])
+        return document
+
     # --- Admin işlemleri ------------------------------------------------------
 
     def complete(self, document: Document) -> Document:
-        document.transition_to(DocumentStatus.COMPLETED)
-        document.save(update_fields=["status", "updated_at"])
+        """Tamamlandı'ya geçer; öğrenci Google Form adresi girdiyse bilgiler forma gönderilir."""
+        with transaction.atomic():
+            document.transition_to(DocumentStatus.COMPLETED)
+            document.save(update_fields=["status", "updated_at"])
+            if self._forms.has_pending(document):
+                self._dispatcher.dispatch(self._forms.submit_by_document_id, document.pk)
+        document.refresh_from_db()
         return document
 
     def reject(self, document: Document, note: str) -> Document:

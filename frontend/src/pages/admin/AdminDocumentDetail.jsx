@@ -4,9 +4,13 @@ import { documentsApi } from '../../api/documents'
 import { getErrorMessage } from '../../api/errors'
 import { ErrorMessage } from '../../components/ErrorMessage'
 import { ExtractedDataTable } from '../../components/ExtractedDataTable'
+import { GoogleFormCard } from '../../components/GoogleFormCard'
 import { PlanSummary } from '../../components/PlanSummary'
+import { ProcessingNotice } from '../../components/ReadMethod'
+import { readMethodLabel } from '../../components/readMethodLabels'
 import { ReportView } from '../../components/ReportView'
 import { StatusBadge } from '../../components/StatusBadge'
+import { usePolling } from '../../components/usePolling'
 
 export function AdminDocumentDetail() {
   const { id } = useParams()
@@ -26,6 +30,7 @@ export function AdminDocumentDetail() {
   }, [id])
 
   useEffect(load, [load])
+  usePolling(load, Boolean(doc?.is_processing))
 
   async function run(action) {
     setError('')
@@ -57,6 +62,7 @@ export function AdminDocumentDetail() {
         {doc.student_number} – {doc.student_name} <StatusBadge status={doc.status} label={doc.status_display} />
       </h1>
       <ErrorMessage message={error} />
+      <ProcessingNotice doc={doc} />
 
       <section className="card">
         <h2>İşlemler</h2>
@@ -78,9 +84,14 @@ export function AdminDocumentDetail() {
           <button type="button" className="secondary" onClick={() => run(() => documentsApi.updateNote(id, note))}>
             Notu kaydet
           </button>
-          <button type="button" className="secondary" onClick={() => documentsApi.download(id, doc.original_filename)}>
+          <button type="button" className="secondary" onClick={() => run(() => documentsApi.download(id, doc.original_filename))}>
             Dosyayı indir
           </button>
+          {doc.permissions.can_export_ek17 && (
+            <button type="button" className="secondary" onClick={() => run(() => documentsApi.downloadEk17({ ids: String(doc.id) }))}>
+              Ek-17 oluştur
+            </button>
+          )}
           <button type="button" className="danger" onClick={handleDelete}>
             Sil
           </button>
@@ -89,8 +100,11 @@ export function AdminDocumentDetail() {
 
       <section className="card">
         <h2>Son denetim</h2>
+        {doc.read_method && <p className="muted">Okuma yöntemi: {readMethodLabel(doc.read_method)}</p>}
         <ReportView report={doc.latest_report} />
       </section>
+
+      <GoogleFormCard doc={doc} onChange={setDoc} admin />
 
       <section className="card">
         <h2>Öğrencinin seçtiği staj planı</h2>
@@ -99,7 +113,7 @@ export function AdminDocumentDetail() {
 
       <section className="card">
         <h2>Belgeden okunan bilgiler</h2>
-        <ExtractedDataTable fields={doc.extracted_fields} />
+        <ExtractedDataTable fields={doc.extracted_fields} ocrText={doc.extracted_data?.ocr_text} />
       </section>
 
       <section className="card">

@@ -299,3 +299,120 @@ button.warning {
   border: 1px solid #f0c36d;
   margin-top: 12px;
 }
+
+/* --- Final aşaması: filtreler, raporlar, OCR, pop-up ------------------------- */
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  align-items: flex-end;
+  margin: 12px 0;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.filters .stack {
+  font-size: 0.82rem;
+  gap: 4px;
+}
+
+.grow {
+  flex: 1 1 220px;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.tile strong {
+  font-size: 1.6rem;
+}
+
+.small {
+  font-size: 0.8rem;
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 0 16px;
+}
+
+.stat-table .num {
+  text-align: right;
+  width: 70px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-table .bar-cell {
+  width: 40%;
+}
+
+/* Tek seri büyüklük çubuğu: ince, uç kısmı yuvarlatılmış, değer metni tabloda */
+.bar {
+  display: block;
+  height: 10px;
+  min-width: 2px;
+  background: #257de0;
+  border-radius: 0 4px 4px 0;
+}
+
+.confidence-low {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.confidence-ok {
+  color: var(--success);
+}
+
+.ocr-raw {
+  margin-top: 12px;
+}
+
+.ocr-raw code {
+  white-space: pre-wrap;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(16, 24, 40, 0.45);
+  z-index: 100;
+}
+
+.modal {
+  width: min(520px, 92vw);
+  padding: 20px 22px;
+  background: var(--surface);
+  border-radius: 10px;
+  border-top: 5px solid var(--primary);
+  box-shadow: 0 12px 32px rgba(16, 24, 40, 0.25);
+}
+
+.modal-error {
+  border-top-color: var(--danger);
+}
+
+.modal h2 {
+  margin-top: 0;
+}

@@ -6,10 +6,14 @@ import { EngineerDepartmentBox } from '../../components/EngineerDepartmentBox'
 import { ErrorMessage } from '../../components/ErrorMessage'
 import { ExtractedDataTable } from '../../components/ExtractedDataTable'
 import { FileUploadForm } from '../../components/FileUploadForm'
+import { GoogleFormCard } from '../../components/GoogleFormCard'
 import { InternshipPlanFields } from '../../components/InternshipPlanFields'
 import { PlanSummary } from '../../components/PlanSummary'
+import { ProcessingNotice } from '../../components/ReadMethod'
+import { readMethodLabel } from '../../components/readMethodLabels'
 import { ReportView } from '../../components/ReportView'
 import { StatusBadge } from '../../components/StatusBadge'
+import { usePolling } from '../../components/usePolling'
 
 function ReuploadForm({ doc, onDone }) {
   const [plan, setPlan] = useState({
@@ -43,6 +47,7 @@ export function StudentDocumentDetail() {
   }, [id])
 
   useEffect(load, [load])
+  usePolling(load, Boolean(doc?.is_processing))
 
   async function handleDelete() {
     if (!window.confirm('Belge silinsin mi?')) return
@@ -63,6 +68,7 @@ export function StudentDocumentDetail() {
         {doc.doc_type_display} #{doc.id} <StatusBadge status={doc.status} label={doc.status_display} />
       </h1>
       <ErrorMessage message={error} />
+      <ProcessingNotice doc={doc} />
       {doc.admin_note && <p className="alert alert-info">Yönetici notu: {doc.admin_note}</p>}
       {doc.status === 'TAMAMLANDI' && (
         <p className="alert alert-info">Bu belge tamamlandı; artık değiştirilemez veya silinemez.</p>
@@ -70,6 +76,7 @@ export function StudentDocumentDetail() {
 
       <section className="card">
         <h2>Denetim sonucu</h2>
+        {doc.read_method && <p className="muted">Okuma yöntemi: {readMethodLabel(doc.read_method)}</p>}
         <ReportView report={doc.latest_report} />
         {doc.needs_engineer_department && doc.status !== 'TAMAMLANDI' && (
           <EngineerDepartmentBox doc={doc} onSaved={setDoc} />
@@ -81,6 +88,8 @@ export function StudentDocumentDetail() {
         <PlanSummary doc={doc} />
       </section>
 
+      <GoogleFormCard doc={doc} onChange={setDoc} />
+
       {doc.permissions.can_reupload && (
         <section className="card">
           <h2>Düzeltilmiş belgeyi yükle</h2>
@@ -90,7 +99,7 @@ export function StudentDocumentDetail() {
 
       <section className="card">
         <h2>Belgeden okunan bilgiler</h2>
-        <ExtractedDataTable fields={doc.extracted_fields} />
+        <ExtractedDataTable fields={doc.extracted_fields} ocrText={doc.extracted_data?.ocr_text} />
       </section>
 
       <div className="actions">

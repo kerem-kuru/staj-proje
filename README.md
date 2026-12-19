@@ -16,15 +16,22 @@ Sistem yalnızca Ek-16 işler: farklı bir belge yüklenirse reddedilir.
 
 **Öğrenci**
 - Okulun öğrenci listesinde kayıtlı numarasıyla hesap açar.
-- Staj yapacağı haftalık günleri ve tarih aralığını seçip Ek-16'yı yükler, denetim sonucunu hemen görür.
+- Staj yapacağı haftalık günleri ve tarih aralığını seçip Ek-16'yı yükler (PDF, Word, JPEG, PNG). Belge arka
+  planda okunup denetlenir; sayfa sonuç hazır olunca kendiliğinden güncellenir.
+- El yazısıyla doldurulup taranmış ya da fotoğrafı çekilmiş formlar yapay zekâ (Gemini) ile okunur.
 - Formdan okunan bilgileri ve bulunan her hatayı/uyarıyı ayrı ayrı inceler.
 - "Hatalı/Eksik" çıkan formu düzeltip yeniden yükler; önceki denetim raporları saklanır.
+- Staj evrakı teslim Google Form'unun adresini girer. Adres geçersizse pop-up uyarı çıkar; belge
+  "Tamamlandı" olunca Ek-16'daki bilgiler forma otomatik kaydedilir.
 
 **Yönetici (staj komisyonu)**
 - Öğrenci veri setini CSV olarak içe aktarır.
-- Başvuruları statüye göre listeler, raporlarını ve geçmişini inceler; tamamlananlar ayrı sekmededir.
+- Başvuruları statü, bölüm, okuma yöntemi (PDF/Word/tarama), Google Form durumu, yükleme ve staj tarihine göre
+  filtreler, arar ve sıralar; raporlarını, okunan bilgileri ve geçmişini inceler. Tamamlananlar ayrı sekmededir.
+- "Raporlar" sayfasında statü/bölüm dağılımı, en sık hatalar, en çok hata alan alanlar ve okuma yöntemlerini görür;
+  filtrelenmiş listeyi bulgularıyla birlikte Excel raporu olarak indirir.
 - Onaylanan belgeyi "Tamamlandı" olarak işaretler ya da gerekçe yazarak geri çevirir.
-- Tamamlanan belgeler Ek-17 üretimine temel oluşturur.
+- Tamamlanan belgelerden fakültenin Ek-17 (MF-OGR-EK-17 Staj Başvuru Listesi) Excel şablonunu otomatik üretir.
 
 ## Belge statüleri
 
@@ -33,7 +40,8 @@ Yüklendi → İnceleniyor → Onaylandı → Tamamlandı
                        ↘ Hatalı/Eksik → (düzeltilip yeniden yüklenir) → Yüklendi …
 ```
 
-- Denetim yükleme anında çalışır: hata yoksa **Onaylandı**, varsa **Hatalı/Eksik**.
+- Denetim yüklemeden sonra arka plan işçisinde çalışır (Yüklendi → İnceleniyor): hata yoksa **Onaylandı**,
+  varsa **Hatalı/Eksik**. Sunucu kapanırsa yarım kalanlar `python manage.py process_pending` ile işlenir.
 - **Tamamlandı** statüsündeki belgeyi öğrenci değiştiremez ve silemez. Yalnızca yönetici güncelleyip silebilir.
 
 ## Neleri denetliyor?
@@ -57,19 +65,44 @@ Form, Kocaeli Üniversitesi Mühendislik Fakültesi Staj Kabul Formu (Ek-16) şa
 | Sağlık yardım statüsünde tek seçim, 25 yaş notu | … 25 yaş ve üstü öğrenciler sağlık yardım statüsünde 6 numaralı seçeneği işaretler. (uyarı) |
 | Yurtdışı / ücretli staj yükümlülükleri | Ücretli stajda staj bitiminde EK-18 … dekontla birlikte komisyona teslim edilmelidir. (uyarı) |
 | İşveren kısmı kaşe ve imzalı; öğrenci ve danışman onay kısımları boş | Öğrenci onay kısmı boş bırakılmalı. |
+| Okuma güveni (yalnızca TrOCR açıkken) | 'Staj yeri adı' el yazısından düşük güvenle (%42) okundu; değeri kontrol edin … (uyarı) |
 
 Hatalar formun onaylanmasını engeller. Uyarılar ise yalnızca bilgilendirme amaçlıdır.
 
-**Okunabilen belgeler:** Word, PDF, JPEG ve PNG yüklenebilir; diğer türler reddedilir. İçeriği şu an
-yalnızca bilgisayarda doldurulup PDF olarak kaydedilmiş Ek-16 okunabiliyor. Word, taranmış belge ve
-fotoğraflar OCR entegrasyonuyla (final aşaması) okunacak; bunlar yüklenirse nedeni rapor edilir.
+**Okunabilen belgeler:** Word, PDF, JPEG ve PNG yüklenebilir; diğer türler reddedilir. Okuyucu dosya türüne göre
+otomatik seçilir:
+
+| Belge | Okuyucu |
+|-------|---------|
+| Bilgisayarda doldurulup PDF kaydedilmiş Ek-16 | PDF tablo hücreleri (pdfplumber) |
+| Word (.docx) | Word tabloları ve onay kutusu denetimleri (python-docx) |
+| Taranmış PDF, JPEG, PNG, içine taranmış sayfa yapıştırılmış Word | Tarama okuyucusu (`SCAN_READER`): Gemini (varsayılan) |
+| Eski Word (.doc) | Okunamaz; .docx ya da PDF olarak kaydetmesi istenir |
+
+**Gemini okuyucu (varsayılan):** Belge, Gemini'nin `generateContent` ucuna gönderilir; model formdaki değerleri
+sabit bir JSON şemasına göre ham metin olarak döndürür (tahmin etmemesi, boş alanı boş bırakması istenir). Ham
+metinler PDF/Word okuyucularıyla aynı ayrıştırıcılardan geçer, yani denetim kuralları değişmez. Görüntüden okunan
+belgede ad/adres gibi alanlarda küçük harf hatalarına veri setiyle karşılaştırırken pay tanınır. Kota (429) ya da
+yoğunluk (503) hatasında kendiliğinden tekrar denenmez (ücretsiz katmanda her deneme kotadan düşer); öğrenciye
+açıklayıcı mesaj gösterilir. **KVKK:** belge içeriği (kimlik no, adres, telefon) Google'a gönderilir. Ücretsiz
+katmanda Google gönderilen veriyi ürünlerini geliştirmek için kullanabilir; gerçek öğrenci verisiyle kullanmadan
+önce kurum onayı ve ücretli katman gerekir. Denemeler kurgusal veriyle yapılmıştır.
+
+**TrOCR (şu an devre dışı):** Kodu `readers/ocr/` altında ve testleriyle duruyor; `SCAN_READER=trocr` ile açılır.
+TrOCR yalnızca tek satırlık metin okuyabildiği için sayfa önce boş Ek-16 şablonuna hizalanır (ORB +
+RANSAC homografi), her alanın hücresi kırpılır, şablonun basılı çizgileri silinir, boş hücreler elenir ve
+satırlar bölütlenir. Okunan metin alan türüne göre düzeltilir (rakam karışıklıkları, tarih/telefon biçimi,
+aksan farkları). Onay kutuları, kaşe/imza ve onay kısımları mürekkep yoğunluğundan anlaşılır.
 
 ## Teknolojiler
 
 | Katman | Teknoloji |
 |--------|-----------|
 | Backend | Python, Django 6.1, Django REST Framework, JWT (simplejwt) |
-| PDF okuma | pdfplumber (formun tablo hücreleri üzerinden) |
+| PDF / Word okuma | pdfplumber (tablo hücreleri), python-docx |
+| Tarama okuma | Google Gemini (REST, urllib); devre dışı seçenek: Microsoft TrOCR (transformers + PyTorch), OpenCV |
+| Ek-17 ve raporlar | lxml: fakültenin Excel şablonunun XML'i doğrudan doldurulur, şablon aslına uygun kalır; Excel raporu openpyxl |
+| Google Form | urllib (formun herkese açık sayfası ve formResponse adresi) |
 | Frontend | React 19, Vite, React Router, axios |
 | Veritabanı | Geliştirmede SQLite, üretimde PostgreSQL |
 | Test | pytest, pytest-django |
@@ -79,17 +112,19 @@ fotoğraflar OCR entegrasyonuyla (final aşaması) okunacak; bunlar yüklenirse 
 Proje, nesne yönelimli programlamanın dört ilkesini kodda açıkça gösterecek şekilde kurgulandı:
 
 - **Soyutlama:** `DocumentReader` belgenin nasıl okunduğunu gizler. `BaseValidator` her kuralın iç
-  mantığını gizler. `DocumentPolicy` rol bazlı erişimi gizler.
+  mantığını gizler. `DocumentPolicy` rol bazlı erişimi gizler. `TextRecognizer` OCR modelini, `FormGateway`
+  form sağlayıcısını, `Dispatcher` işin nerede çalıştığını, `Ek17Exporter` çıktı biçimini gizler.
 - **Kalıtım:** `BaseValidator → FieldFormatValidator → TurkishIdValidator / ForeignIdValidator / EmailFormatValidator /
-  PhoneFormatValidator / AddressFormatValidator` hiyerarşisi kuruldu. Ayrıca `RolePermission → IsStudent / IsAdmin`.
+  PhoneFormatValidator / AddressFormatValidator` hiyerarşisi kuruldu. Ayrıca `RolePermission → IsStudent / IsAdmin`,
+  `DocumentReader → PdfFormReader / DocxFormReader / OcrFormReader / AutoDocumentReader / MockDocumentReader`.
 - **Çok biçimlilik:** `ValidationEngine` tüm kuralları aynı `validate()` çağrısıyla çalıştırır.
+  `AutoDocumentReader` dosya türüne göre okuyuculardan birine `read_bytes()` ile devreder. Testlerde
+  `TrOcrRecognizer` yerine sabit yanıtlı tanıyıcı, `BackgroundDispatcher` yerine `InlineDispatcher` kullanılır.
   `NationalIdValidator` uyruğa göre T.C. ya da yabancı kimlik kuralını çalıştırır. Öğrenci ve yönetici
   politikaları aynı arayüzü farklı kurallarla uygular.
 - **Kapsülleme:** Belgenin statüsü yalnızca izin verilen geçişlerle değişir; model kuralı atlayan
   değişikliği reddeder. Denetim sonucundaki bulgu listesi dışarıdan değiştirilemez.
 
-Ayrıntılı eşleştirme `docs/rapor-notlari.md` içinde, sınıf ve akış diyagramları ise `docs/diyagramlar.md`
-içinde yer alıyor.
 
 ## Kurulum
 
@@ -101,12 +136,23 @@ Gereksinimler: Python 3.12+, Node.js 20+.
 cd backend
 python -m venv .venv              # Windows: py -m venv .venv
 .venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
+pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu   # yalnızca SCAN_READER=trocr için
 pip install -r requirements.txt
 cp .env.example .env              # DJANGO_SECRET_KEY değerini doldurun
 python manage.py migrate
 python manage.py seed_demo        # örnek öğrenci listesi + demo hesaplar (yalnızca geliştirme)
 python manage.py runserver
 ```
+
+Taranmış belgeler için `.env`'ye `GEMINI_API_KEY` girilmelidir (Google AI Studio). `SCAN_READER=trocr`
+seçilirse ilk taranmış belge geldiğinde TrOCR modeli Hugging Face'ten indirilir (`OCR_MODEL`, varsayılan
+`microsoft/trocr-small-handwritten`, ~250 MB) ve önbelleğe alınır. İnternetsiz bir makinede model klasörü
+önceden indirilip `OCR_MODEL` yerel yol olarak verilebilir. NVIDIA GPU ve CUDA'lı torch varsa
+`OCR_DEVICE=auto` GPU'yu kullanır.
+
+Windows'ta Akıllı Uygulama Denetimi (Smart App Control) açıksa çok yeni çıkmış torch sürümlerinin DLL'i
+engellenebilir ("Uygulama Denetimi ilkesi bu dosyayı engelledi"); bu yüzden OCR paketleri denenmiş sürümlere
+sabitlendi (torch 2.14.1, sentencepiece 0.2.1; bkz. `requirements.txt`).
 
 ### Frontend
 
@@ -124,7 +170,16 @@ npm run dev                       # http://localhost:5173
 | Öğrenci | ayse@ogrenci.edu.tr | Ogrenci.12345 |
 
 Denemek için `deneme-verisi/` klasöründe veri seti ve her kural için ayrı Ek-16 senaryoları var;
-adımlar ve beklenen sonuçlar `deneme-verisi/README.md` içinde.
+adımlar ve beklenen sonuçlar `deneme-verisi/README.md` içinde. El yazısı benzeri taranmış örnek üretmek için:
+`python readers/tests/fixtures/make_scans.py <klasör>` (Windows yazı tipleri gerekir).
+
+### Google Form
+
+Formda şu sorular (kısa yanıt, paragraf ya da tarih türünde) bulunmalı; başlıklar büyük/küçük harf ve Türkçe
+karakter farkı gözetilmeden eşleştirilir: **Öğrenci Numarası, Adı Soyadı, T.C. Kimlik No, Bölümü, E-posta Adresi,
+Telefon No, Staj Yeri Adı, Staj Başlama Tarihi, Staj Bitiş Tarihi, Staj Gün Sayısı, Öğretim Yılı.** Form
+herkese açık olmalı (oturum açma, kuruluşla sınırlama ve doğrulanmış e-posta toplama kapalı). Öğrenci formun
+"Gönder > bağlantı" adresini (`docs.google.com/forms/d/e/.../viewform` ya da `forms.gle/...`) girer.
 
 ### Testler
 
@@ -139,12 +194,12 @@ Tüm yanıtlar JSON biçimindedir. Hatalar her zaman `{"detail": "...", "errors"
 
 | Metot | Yol | Kim | Açıklama |
 |-------|-----|-----|----------|
-| POST | `/api/auth/login/` | herkes | `{email, password}` → `{access, refresh}`; 5 hatalı denemede 15 dakika kilit (423) |
+| POST | `/api/auth/login/` | herkes | `{email, password}` → `{access, refresh}`; 5 hatalı denemede 1 dakika kilit (423) |
 | POST | `/api/auth/logout/` | giriş yapmış | kullanıcının tüm token'larını geçersiz kılar |
 | POST | `/api/auth/refresh/` | herkes | erişim token'ını yeniler |
 | POST | `/api/auth/register/` | herkes | öğrenci kaydı (numara öğrenci listesinde olmalı) |
 | GET | `/api/auth/me/` | giriş yapmış | oturumdaki kullanıcı |
-| GET | `/api/documents/?status=&exclude_status=` | öğrenci: kendi, yönetici: tümü | belge listesi |
+| GET | `/api/documents/?status=&exclude_status=&q=&department=&read_method=&form_status=&uploaded_from=&uploaded_to=&start_from=&start_to=&ordering=` | öğrenci: kendi, yönetici: tümü | belge listesi |
 | POST | `/api/documents/` | öğrenci | Ek-16 yükle (multipart `file`, `plan_start`, `plan_end`, `plan_weekdays`) |
 | GET | `/api/documents/{id}/` | sahibi / yönetici | detay, okunan bilgiler, rapor geçmişi |
 | POST | `/api/documents/{id}/reupload/` | öğrenci | Hatalı/Eksik belgeyi plan bilgisiyle yeniden yükle |
@@ -152,7 +207,12 @@ Tüm yanıtlar JSON biçimindedir. Hatalar her zaman `{"detail": "...", "errors"
 | GET | `/api/documents/{id}/download/` | sahibi / yönetici | dosyayı indir |
 | DELETE | `/api/documents/{id}/` | sahibi (Tamamlandı değilse) / yönetici | sil |
 | PATCH | `/api/documents/{id}/` | yönetici | `{admin_note}` |
-| POST | `/api/documents/{id}/complete/` | yönetici | Onaylandı → Tamamlandı |
+| POST | `/api/documents/{id}/complete/` | yönetici | Onaylandı → Tamamlandı (Google Form'a gönderim başlar) |
+| PUT | `/api/documents/{id}/google-form/` | sahibi / yönetici | `{form_url}` doğrular ve kaydeder; geçersizse 400 |
+| POST | `/api/documents/{id}/google-form/submit/` | yönetici | tamamlanan belgeyi forma şimdi (yeniden) gönder |
+| GET | `/api/documents/stats/?filtreler` | yönetici | statü/bölüm/hata/OCR istatistikleri |
+| GET | `/api/documents/report/?filtreler` | yönetici | filtrelenmiş başvuruların Excel raporu |
+| GET | `/api/exports/ek17/?ids=&department=` | yönetici | tamamlanan belgelerden Ek-17 (xlsx) |
 | POST | `/api/documents/{id}/reject/` | yönetici | `{note}` ile geri çevir |
 | GET | `/api/students/?q=` | yönetici | öğrenci listesi |
 | POST | `/api/students/import/` | yönetici | CSV içe aktar |
@@ -165,17 +225,19 @@ backend/
   config/            ayarlar, URL'ler, JSON hata biçimi
   accounts/          kullanıcı, roller (ROLE_STUDENT, ROLE_ADMIN), izin sınıfları
   students/          öğrenci profili, CSV içe aktarma
-  documents/         belge modeli, statü akışı, erişim politikaları, servisler, staj günü hesabı
+  documents/         belge modeli, statü akışı, erişim politikaları, servisler, staj günü hesabı,
+                     arka plan işleme, filtreler, yönetici raporları
   validation/        denetim kuralları, denetim motoru, rapor
-  readers/           belge okuyucular (PDF form okuyucu)
-  internship_forms/  staj formu entegrasyonu altyapısı
-  exports/           Ek-17 üretim altyapısı
+  readers/           belge okuyucular: PDF, Word, otomatik seçici, şablonlar (templates/)
+  readers/gemini.py  Gemini tarama okuyucusu (varsayılan)
+  readers/ocr/       TrOCR (devre dışı): şablon, hizalama, görüntü işleme, tanıyıcı, son işlem, OCR okuyucu
+  internship_forms/  Google Form doğrulama ve otomatik doldurma
+  exports/           Ek-17 Excel üretimi (templates/ek17_sablon.xlsx)
 frontend/src/
   api/               axios istemcisi, token yenileme
   auth/              oturum yönetimi, korumalı sayfalar
   pages/student/     öğrenci sayfaları
   pages/admin/       yönetici sayfaları
   components/        ortak bileşenler
-docs/                diyagramlar, PNG çıktıları, referans rapor ve rapor notları
 deneme-verisi/       elle deneme için veri seti ve Ek-16 senaryoları
 ```

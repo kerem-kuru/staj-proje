@@ -1,8 +1,8 @@
 """Belge okuyucu soyutlaması.
 
-Sistemin geri kalanı yalnızca `DocumentReader.read()` ile konuşur; belgenin
-sahte veriyle mi, Gemini ile mi, başka bir modelle mi okunduğunu bilmez.
-Yeni bir sağlayıcı eklemek = yeni bir alt sınıf + factory kaydı.
+Sistemin geri kalanı yalnızca `DocumentReader.read()` ile konuşur; belgenin metin katmanlı
+PDF'ten mi, Word tablosundan mı, yoksa TrOCR ile el yazısından mı okunduğunu bilmez.
+Yeni bir okuma yöntemi eklemek = yeni bir alt sınıf + factory kaydı.
 """
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar
@@ -16,20 +16,37 @@ if TYPE_CHECKING:
 class ReaderError(Exception):
     """Belge okunamadığında fırlatılır; mesajı kullanıcıya gösterilir."""
 
+    def __init__(self, message: str, reader_name: str | None = None) -> None:
+        super().__init__(message)
+        self.reader_name = reader_name
+
+
+class ScannedDocumentError(ReaderError):
+    """Belgede metin katmanı yok (taranmış PDF); içerik ancak OCR ile okunabilir."""
+
 
 class DocumentReader(ABC):
     name: ClassVar[str]
 
     def read(self, document: "Document") -> Ek16Data:
-        """Şablon metot: dosyayı açar, okumayı alt sınıfa bırakır."""
+        """Şablon metot: dosyayı açar, okumayı alt sınıfa bırakır, okuma yöntemini işaretler."""
         if not document.file:
-            raise ReaderError("Belgeye ait dosya bulunamadı.")
+            raise ReaderError("Belgeye ait dosya bulunamadı.", self.name)
         try:
             with document.file.open("rb") as stream:
                 content = stream.read()
         except OSError as exc:
-            raise ReaderError("Belge dosyası açılamadı.") from exc
-        return self._extract(content, document)
+            raise ReaderError("Belge dosyası açılamadı.", self.name) from exc
+        return self.read_bytes(content, document)
+
+    def read_bytes(self, content: bytes, document: "Document") -> Ek16Data:
+        try:
+            data = self._extract(content, document)
+        except ReaderError as exc:
+            exc.reader_name = exc.reader_name or self.name
+            raise
+        data.read_method = data.read_method or self.name
+        return data
 
     @abstractmethod
     def _extract(self, content: bytes, document: "Document") -> Ek16Data:

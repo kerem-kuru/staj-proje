@@ -19,6 +19,9 @@ PDF_BYTES = b"%PDF-1.4\n%test\n"
 def _media_root(settings, tmp_path: Path) -> None:
     settings.MEDIA_ROOT = tmp_path / "media"
     settings.DOCUMENT_READER = "mock"
+    settings.DOCUMENT_PROCESSING = "sync"  # denetim istek içinde çalışsın; sonuç hemen doğrulanabilsin
+    # Testler hiçbir zaman gerçek Gemini'ye istek atmasın (.env'deki anahtar kullanılmaz)
+    settings.GEMINI = {**settings.GEMINI, "API_KEY": ""}
 
 
 @pytest.fixture

@@ -129,12 +129,47 @@ SIMPLE_JWT = {
 }
 
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:5173")
+# Ön yüz ayrı adreste çalışırsa dosya adını ve Ek-17 sayfa listesini okuyabilsin.
+CORS_EXPOSE_HEADERS = ["Content-Disposition", "X-Ek17-Sheets"]
 
 # --- Proje ayarları ---------------------------------------------------------
 
-# pdf: metin katmanlı Ek-16 okuyucu | mock: yalnızca test (dosyaya bakmaz) | gemini: final
-DOCUMENT_READER = os.getenv("DOCUMENT_READER", "pdf")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+# auto: dosya türüne göre seçer (PDF metin katmanı / Word tablosu / taranmışsa SCAN_READER)
+# pdf | docx | gemini | trocr: yalnızca o okuyucu | mock: yalnızca test (dosyaya bakmaz)
+DOCUMENT_READER = os.getenv("DOCUMENT_READER", "auto")
+
+# Taranmış PDF, fotoğraf ve Word içindeki taramaları okuyan yöntem:
+# gemini (varsayılan) | trocr (şu an devre dışı, kodu readers/ocr/ altında duruyor) | none (tarama okunmaz)
+SCAN_READER = os.getenv("SCAN_READER", "gemini")
+
+GEMINI = {
+    "API_KEY": os.getenv("GEMINI_API_KEY", ""),
+    "MODEL": os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
+    "TIMEOUT": int(os.getenv("GEMINI_TIMEOUT", "120")),
+    # Gemini 3 ve sonrası: minimal | low | medium | high; boş bırakılırsa modelin varsayılanı
+    "THINKING_LEVEL": os.getenv("GEMINI_THINKING_LEVEL", "low"),
+}
+
+# background: denetim yüklemeden sonra arka plan işçisinde çalışır (OCR uzun sürebilir)
+# sync: istek içinde çalışır (testler ve hata ayıklama)
+DOCUMENT_PROCESSING = os.getenv("DOCUMENT_PROCESSING", "background")
+
+OCR = {
+    # Hugging Face model adı ya da yerel klasör yolu
+    "MODEL": os.getenv("OCR_MODEL", "microsoft/trocr-small-handwritten"),
+    # auto: CUDA varsa GPU, yoksa CPU
+    "DEVICE": os.getenv("OCR_DEVICE", "auto"),
+    "NUM_BEAMS": int(os.getenv("OCR_NUM_BEAMS", "3")),
+    "BATCH_SIZE": int(os.getenv("OCR_BATCH_SIZE", "8")),
+    # Bu güvenin altında okunan alanlar raporda "kontrol edin" uyarısı alır
+    "LOW_CONFIDENCE": float(os.getenv("OCR_LOW_CONFIDENCE", "0.6")),
+    # Veri setiyle karşılaştırmada OCR'ın harf hatalarına tanınan pay (0-1 benzerlik)
+    "MATCH_SIMILARITY": float(os.getenv("OCR_MATCH_SIMILARITY", "0.85")),
+}
+
+GOOGLE_FORM = {
+    "TIMEOUT_SECONDS": int(os.getenv("GOOGLE_FORM_TIMEOUT", "10")),
+}
 
 DOCUMENT_UPLOAD = {
     "MAX_SIZE_MB": int(os.getenv("DOCUMENT_MAX_UPLOAD_MB", "10")),
@@ -143,7 +178,7 @@ DOCUMENT_UPLOAD = {
 
 LOGIN_LOCK = {
     "MAX_FAILURES": int(os.getenv("LOGIN_MAX_FAILURES", "5")),
-    "MINUTES": int(os.getenv("LOGIN_LOCK_MINUTES", "15")),
+    "MINUTES": int(os.getenv("LOGIN_LOCK_MINUTES", "1")),
 }
 
 INTERNSHIP_RULES = {

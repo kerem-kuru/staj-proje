@@ -212,7 +212,9 @@ class TestWithRealPdfReader:
             "label": "Staj yeri adı",
             "value": "Örnek Yazılım A.Ş.",
             "unparsed": None,
+            "confidence": None,  # metin katmanından okundu; OCR güveni yok
         }
+        assert response.data["read_method"] == "pdf"
 
     def test_non_pdf_content_gets_reader_error_report(self, student_client):
         png = SimpleUploadedFile("ek16.png", b"\x89PNG\r\n\x1a\n0000", content_type="image/png")

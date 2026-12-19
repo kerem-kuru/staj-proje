@@ -2,6 +2,7 @@ from typing import Any
 
 from rest_framework import serializers
 
+from internship_forms.serializers import GoogleFormSubmissionSerializer
 from readers.ek16 import Ek16Data
 from validation.models import ValidationReport
 
@@ -25,6 +26,10 @@ class DocumentSerializer(serializers.ModelSerializer):
     extracted_fields = serializers.SerializerMethodField()
     needs_engineer_department = serializers.BooleanField(read_only=True)
     permissions = serializers.SerializerMethodField()
+    student_department = serializers.CharField(source="student.department", read_only=True)
+    read_method = serializers.SerializerMethodField()
+    is_processing = serializers.SerializerMethodField()
+    google_form = serializers.SerializerMethodField()
 
     class Meta:
         model = Document
@@ -38,6 +43,10 @@ class DocumentSerializer(serializers.ModelSerializer):
             "revision",
             "student_number",
             "student_name",
+            "student_department",
+            "read_method",
+            "is_processing",
+            "google_form",
             "extracted_data",
             "extracted_fields",
             "admin_note",
@@ -57,13 +66,31 @@ class DocumentSerializer(serializers.ModelSerializer):
         report = obj.reports.first()
         return ValidationReportSerializer(report).data if report else None
 
+    def get_read_method(self, obj: Document) -> str | None:
+        report = obj.reports.first()
+        return obj.extracted_data.get("read_method") or (report.reader_name if report else None)
+
+    def get_is_processing(self, obj: Document) -> bool:
+        """Arayüz bu değer True iken sonucu birkaç saniyede bir yeniden sorar."""
+        return obj.status in (DocumentStatus.UPLOADED, DocumentStatus.IN_REVIEW)
+
+    def get_google_form(self, obj: Document) -> dict | None:
+        submission = getattr(obj, "google_form", None)
+        return GoogleFormSubmissionSerializer(submission).data if submission else None
+
     def get_extracted_fields(self, obj: Document) -> list[dict[str, Any]]:
         """Okunan bilgiler, formdaki etiketleri ve sırasıyla."""
         if not obj.extracted_data:
             return []
         data = Ek16Data.from_dict(obj.extracted_data)
         return [
-            {"name": name, "label": label, "value": obj.extracted_data.get(name), "unparsed": data.unparsed.get(name)}
+            {
+                "name": name,
+                "label": label,
+                "value": obj.extracted_data.get(name),
+                "unparsed": data.unparsed.get(name),
+                "confidence": data.confidence.get(name),  # yalnızca OCR ile okunan alanlarda
+            }
             for name, label, _ in data.labeled_items()
         ]
 
@@ -79,6 +106,10 @@ class DocumentSerializer(serializers.ModelSerializer):
             "can_delete": policy.can_delete(user, obj),
             "can_complete": user.is_admin and DocumentWorkflow.can_transition(obj.status, DocumentStatus.COMPLETED),
             "can_reject": user.is_admin and DocumentWorkflow.can_transition(obj.status, DocumentStatus.REJECTED),
+            # Öğrenci tamamlanmamış belgesine, yönetici her belgeye form adresi girebilir
+            "can_set_google_form": can_modify,
+            "can_submit_google_form": user.is_admin and obj.is_completed and hasattr(obj, "google_form"),
+            "can_export_ek17": user.is_admin and obj.is_completed,
         }
 
 

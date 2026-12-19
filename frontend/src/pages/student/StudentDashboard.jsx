@@ -7,6 +7,7 @@ import { ErrorMessage } from '../../components/ErrorMessage'
 import { FileUploadForm } from '../../components/FileUploadForm'
 import { EMPTY_PLAN } from '../../components/internshipPlan'
 import { InternshipPlanFields } from '../../components/InternshipPlanFields'
+import { usePolling } from '../../components/usePolling'
 
 export function StudentDashboard() {
   const navigate = useNavigate()
@@ -22,6 +23,7 @@ export function StudentDashboard() {
   }, [])
 
   useEffect(load, [load])
+  usePolling(load, documents.some((doc) => doc.is_processing))
 
   async function handleUpload(file) {
     const document = await documentsApi.upload(file, plan)
@@ -34,8 +36,9 @@ export function StudentDashboard() {
       <section className="card">
         <h2>Ek-16 yükle</h2>
         <p className="muted">
-          Staj yapacağınız günleri seçip Ek-16 belgenizi yükleyin (Word, PDF, JPEG veya PNG). Sistem belgeyi denetleyip
-          eksikleri raporlar.
+          Staj yapacağınız günleri seçip Ek-16 belgenizi yükleyin (Word, PDF, JPEG veya PNG). Bilgisayarda doldurulmuş
+          formlar doğrudan, el yazısıyla doldurulup taranmış ya da fotoğraflanmış formlar yapay zekâ (Gemini) ile okunur.
+          Sistem belgeyi arka planda denetleyip eksikleri raporlar.
         </p>
         <InternshipPlanFields plan={plan} onChange={setPlan} />
         <FileUploadForm onUpload={handleUpload} />

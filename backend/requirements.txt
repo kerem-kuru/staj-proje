@@ -6,6 +6,21 @@ python-dotenv==1.2.4
 dj-database-url==3.1.2
 psycopg[binary]==3.3.6
 pdfplumber==0.11.10
+python-docx==1.2.0
+openpyxl==3.1.5
+lxml==6.2.1
+
+# OCR (TrOCR). torch CPU sürümü için:
+#   pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu
+# (NVIDIA GPU için pytorch.org'daki CUDA sürümü kurulabilir; OCR_DEVICE=auto GPU'yu kendisi seçer.)
+# Windows Akıllı Uygulama Denetimi çok yeni çıkmış sürümlerin DLL'lerini engelleyebiliyor
+# (torch 2.16, sentencepiece 0.2.3 engellendi); aşağıdaki sürümler denendi ve çalışıyor.
+torch==2.14.1
+transformers==5.27.1
+sentencepiece==0.2.1
+protobuf==7.37.1  # trocr-small sözlüğünü (sentencepiece) hızlı biçime çevirmek için
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
 
 # Test
 pytest==9.2.0
