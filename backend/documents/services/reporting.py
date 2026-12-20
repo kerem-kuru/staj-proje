@@ -1,4 +1,4 @@
-"""Yönetici raporları: filtrelenmiş başvuruların özet istatistikleri ve Excel dökümü.
+"""Yönetici raporları: filtrelenmiş başvuruların özet istatistikleri, Google Form gönderimleri ve Excel dökümü.
 
 İstatistikler her belgenin SON denetim raporuna göre hesaplanır (eski revizyonlardaki hatalar
 düzeltilmiş olabilir). En sık hatalar, bulguların `code` alanına göre sayılır.
@@ -7,12 +7,13 @@ import io
 from collections import Counter
 from typing import Any
 
-from django.db.models import Count, QuerySet
+from django.db.models import Count, Max, QuerySet
+from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from internship_forms.models import SubmissionStatus
+from internship_forms.models import GoogleFormDelivery, GoogleFormSubmission, SubmissionStatus
 from readers.ek16 import IMAGE_READ_METHODS, Ek16Data, low_confidence_threshold
 from validation.models import ValidationReport
 
@@ -109,6 +110,7 @@ def build_statistics(documents: QuerySet[Document]) -> dict[str, Any]:
             for status in SubmissionStatus
         ]
         + [{"status": "YOK", "label": "Form adresi girilmemiş", "count": form_counts.get(None, 0)}],
+        "google_forms": form_delivery_totals(documents),
         "totals": {"errors": errors, "warnings": warnings},
         "ocr": {
             "documents": sum(method_counter.get(method, 0) for method in IMAGE_READ_METHODS),
@@ -117,6 +119,50 @@ def build_statistics(documents: QuerySet[Document]) -> dict[str, Any]:
             "low_confidence_fields": low_confidence,
         },
     }
+
+
+def form_delivery_totals(documents: QuerySet[Document]) -> dict[str, Any]:
+    """Forma gerçekten ulaşan yanıtların sayıları (gönderim geçmişinden; yeniden gönderimler ayrı sayılır)."""
+    deliveries = GoogleFormDelivery.objects.filter(submission__document__in=documents)
+    summary = deliveries.aggregate(total=Count("id"), documents=Count("submission", distinct=True), last=Max("sent_at"))
+    return {
+        "form_entered": GoogleFormSubmission.objects.filter(document__in=documents).count(),
+        "sent_documents": summary["documents"],
+        "deliveries": summary["total"],
+        "last_sent_at": summary["last"].isoformat() if summary["last"] else None,
+    }
+
+
+def form_submissions(documents: QuerySet[Document]) -> list[dict[str, Any]]:
+    """Form adresi girilmiş her başvuru: güncel durum ve forma gönderilen bütün yanıtlar (en yenisi önce)."""
+    submissions = (
+        GoogleFormSubmission.objects.filter(document__in=documents)
+        .select_related("document__student")
+        .prefetch_related("deliveries")
+        .order_by("-updated_at", "-id")
+    )
+    rows = []
+    for submission in submissions:
+        document, student = submission.document, submission.document.student
+        rows.append({
+            "document_id": document.pk,
+            "student_number": student.student_number,
+            "student_name": student.full_name,
+            "department": student.department,
+            "document_status": document.get_status_display(),
+            "form_title": submission.form_title,
+            "form_url": submission.form_url,
+            "status": submission.status,
+            "status_display": submission.get_status_display(),
+            "message": submission.message,
+            "attempts": submission.attempts,
+            "deliveries": [
+                {"sent_at": delivery.sent_at, "form_title": delivery.form_title,
+                 "form_url": delivery.form_url, "answers": delivery.answers}
+                for delivery in submission.deliveries.all()
+            ],
+        })
+    return rows
 
 
 def _label(field: str) -> str:
@@ -181,13 +227,58 @@ def build_excel_report(documents: QuerySet[Document]) -> bytes:
     rows: list[tuple[Any, Any]] = [("Toplam başvuru", stats["total"]), ("", "")]
     rows += [("Statü", "Adet")] + [(s["label"], s["count"]) for s in stats["by_status"]] + [("", "")]
     rows += [("Bölüm", "Adet")] + [(d["department"], d["count"]) for d in stats["by_department"]] + [("", "")]
-    rows += [("En sık hata türü", "Belge")] + [(i["label"], i["documents"]) for i in stats["top_issues"]]
+    rows += [("En sık hata türü", "Belge")] + [(i["label"], i["documents"]) for i in stats["top_issues"]] + [("", "")]
+    forms = stats["google_forms"]
+    rows += [("Google Form", "Adet")] + [(f["label"], f["count"]) for f in stats["form_submissions"]]
+    rows += [
+        ("Forma gönderilmiş başvuru", forms["sent_documents"]),
+        ("Forma gönderilen yanıt (yeniden gönderimler dahil)", forms["deliveries"]),
+    ]
     for row in rows:
         summary.append(row)
         if row[1] in ("Adet", "Belge"):
             for cell in summary[summary.max_row]:
                 cell.font = Font(bold=True)
 
+    _form_sheet(workbook.create_sheet("Google Form"), form_submissions(documents))
+
     out = io.BytesIO()
     workbook.save(out)
     return out.getvalue()
+
+
+FORM_HEADERS = (
+    ("#", 6), ("Öğrenci No", 12), ("Ad Soyad", 22), ("Bölüm", 24), ("Form", 26), ("Durum", 16),
+    ("Gönderim sayısı", 10), ("Son gönderim", 17), ("Son mesaj", 40),
+)
+
+
+def _form_sheet(sheet: Any, rows: list[dict[str, Any]]) -> None:
+    """Her form kaydı bir satır; son gönderimdeki yanıtlar soru başlığıyla ayrı sütunlarda."""
+    questions: list[str] = []
+    for row in rows:
+        for question in (row["deliveries"][0]["answers"] if row["deliveries"] else {}):
+            if question not in questions:
+                questions.append(question)
+    headers = [*FORM_HEADERS, *((question, 20) for question in questions)]
+    header_fill = PatternFill("solid", fgColor="1F3A5F")
+    for column, (title, width) in enumerate(headers, start=1):
+        cell = sheet.cell(row=1, column=column, value=title)
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = header_fill
+        cell.alignment = Alignment(vertical="center", wrap_text=True)
+        sheet.column_dimensions[get_column_letter(column)].width = width
+    sheet.freeze_panes = "A2"
+    for index, row in enumerate(rows, start=2):
+        last = row["deliveries"][0] if row["deliveries"] else None
+        sent_at = timezone.localtime(last["sent_at"]) if last else None
+        values = [
+            row["document_id"], row["student_number"], row["student_name"], row["department"],
+            row["form_title"] or row["form_url"], row["status_display"], len(row["deliveries"]),
+            sent_at.strftime("%d.%m.%Y %H:%M") if sent_at else "", row["message"],
+            *((last["answers"].get(question, "") if last else "") for question in questions),
+        ]
+        for column, value in enumerate(values, start=1):
+            cell = sheet.cell(row=index, column=column, value=value)
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+    sheet.auto_filter.ref = sheet.dimensions

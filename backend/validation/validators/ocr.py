@@ -7,6 +7,35 @@ from ..types import Severity, ValidationIssue
 from .base import BaseValidator
 
 
+READER_NAMES = {"gemini": "Gemini", "paddleocr": "PaddleOCR", "trocr": "TrOCR"}
+
+
+class ReaderFallbackValidator(BaseValidator):
+    """Öğrencinin seçtiği okuyucu (Gemini) geçici olarak kullanılamadığı için belge yedek okuyucuyla
+    (PaddleOCR) okunduysa bunu uyarı olarak bildirir. Onayı engellemez; öğrenci isterse daha sonra
+    seçtiği okuyucuyla yeniden yükleyebilir."""
+
+    code = "reader_fallback"
+    description = "Seçilen okuyucu yerine yedek okuyucu kullanıldı"
+
+    def validate(self, data: Ek16Data, context: ValidationContext) -> list[ValidationIssue]:
+        if not data.fallback_from:
+            return []
+        chosen = READER_NAMES.get(data.fallback_from, data.fallback_from)
+        used = READER_NAMES.get(data.read_method or "", data.read_method or "yedek okuyucu")
+        # Nedenin yalnızca ilk cümleciği: okuyucu mesajlarındaki "yeniden yükleyin" önerisi burada tekrarlanmasın
+        cause = (data.fallback_reason or "").split(";")[0].strip().rstrip(".")
+        reason = f" ({cause})" if cause else ""
+        return [
+            self._issue(
+                None,
+                f"Belge {chosen} ile okunamadı{reason}; bunun yerine {used} ile okundu. El yazısında okuma "
+                f"hataları olabilir; sonuç yanlışsa belgeyi daha sonra {chosen} seçerek yeniden yükleyin.",
+                Severity.WARNING,
+            )
+        ]
+
+
 class OcrConfidenceValidator(BaseValidator):
     """El yazısından (PaddleOCR / TrOCR) okunan alanlardan modelin emin olmadıklarını raporlar.
 

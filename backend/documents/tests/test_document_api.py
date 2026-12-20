@@ -269,3 +269,93 @@ def test_exclude_status_separates_completed_tab(student_client, admin_client, pd
     assert admin_client.get(URL, {"exclude_status": "TAMAMLANDI"}).data["count"] == 1
     assert admin_client.get(URL, {"status": "TAMAMLANDI"}).data["count"] == 1
     assert admin_client.get(URL, {"exclude_status": "YOK"}).status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.django_db
+class TestScanReaderChoice:
+    """Öğrenci taranmış belge için PaddleOCR ya da (anahtar tanımlıysa, KVKK onayıyla) Gemini seçer."""
+
+    @pytest.fixture
+    def gemini_on(self, settings):
+        settings.GEMINI = {**settings.GEMINI, "API_KEY": "test-anahtari"}
+
+    def test_options_without_gemini_key(self, student_client):
+        response = student_client.get(f"{URL}scan-readers/")
+        assert response.status_code == status.HTTP_200_OK
+        assert [option["name"] for option in response.data] == ["paddleocr"]
+
+    def test_options_with_gemini_key(self, student_client, gemini_on):
+        options = {option["name"]: option for option in student_client.get(f"{URL}scan-readers/").data}
+        assert options["gemini"]["external"] is True and options["paddleocr"]["default"] is True
+
+    def test_no_choice_saves_the_default_reader_without_consent(self, student_client, pdf_file):
+        doc_id = upload(student_client, pdf_file()).data["id"]
+        document = Document.objects.get(pk=doc_id)
+        assert document.scan_reader == "paddleocr" and document.external_consent_at is None
+
+    def test_gemini_default_still_needs_consent(self, student_client, pdf_file, settings, gemini_on):
+        """Sunucu varsayılanı Gemini olsa da öğrenci onay vermeden belge Google'a gönderilmez."""
+        settings.SCAN_READER = "gemini"
+        response = upload(student_client, pdf_file())
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "external_consent" in response.data["errors"]
+
+    def test_gemini_requires_consent(self, student_client, pdf_file, gemini_on):
+        response = upload(student_client, pdf_file(), scan_reader="gemini")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "onay" in response.data["errors"]["external_consent"][0]
+        assert not Document.objects.exists()
+
+    def test_gemini_with_consent_is_saved_with_time(self, student_client, pdf_file, gemini_on):
+        response = upload(student_client, pdf_file(), scan_reader="gemini", external_consent=True)
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.data["scan_reader"] == "gemini"
+        assert Document.objects.get(pk=response.data["id"]).external_consent_at is not None
+
+    def test_gemini_refused_when_not_configured(self, student_client, pdf_file):
+        response = upload(student_client, pdf_file(), scan_reader="gemini", external_consent=True)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "kullanılamıyor" in response.data["errors"]["scan_reader"][0]
+
+    def test_consent_is_not_recorded_for_local_reader(self, student_client, pdf_file, gemini_on):
+        doc_id = upload(student_client, pdf_file(), scan_reader="paddleocr", external_consent=True).data["id"]
+        document = Document.objects.get(pk=doc_id)
+        assert document.scan_reader == "paddleocr" and document.external_consent_at is None
+
+    def test_reupload_can_change_the_choice(self, student_client, pdf_file, gemini_on):
+        doc_id = upload(student_client, pdf_file("ek16_eksik.pdf")).data["id"]
+        response = student_client.post(
+            f"{URL}{doc_id}/reupload/",
+            {**PLAN, "file": pdf_file("ek16.pdf"), "scan_reader": "gemini", "external_consent": True},
+            format="multipart",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert Document.objects.get(pk=doc_id).scan_reader == "gemini"
+
+    def test_busy_gemini_falls_back_to_paddleocr_with_warning(self, student_client, settings, monkeypatch, gemini_on):
+        """Uçtan uca: fotoğraf + Gemini seçimi; Gemini 503 verir, belge yedek okuyucuyla okunur, raporda uyarı."""
+        from readers import factory
+        from readers.base import ReaderUnavailableError
+        from readers.ek16 import Ek16Data
+
+        class Busy:
+            name = "gemini"
+
+            def read_bytes(self, content, document):
+                raise ReaderUnavailableError("Gemini şu anda yoğun ya da erişilemiyor.")
+
+        class Local:
+            name = "paddleocr"
+
+            def read_bytes(self, content, document):
+                return Ek16Data(read_method="paddleocr")
+
+        settings.DOCUMENT_READER, settings.SCAN_FALLBACK_READER = "auto", "paddleocr"
+        monkeypatch.setitem(factory.SCAN_READERS, "gemini", Busy)
+        monkeypatch.setitem(factory.SCAN_READERS, "paddleocr", Local)
+        png = SimpleUploadedFile("ek16.png", b"\x89PNG\r\n\x1a\n0000", content_type="image/png")
+        response = upload(student_client, png, scan_reader="gemini", external_consent=True)
+
+        assert response.data["read_method"] == "paddleocr"
+        codes = {issue["code"] for issue in response.data["latest_report"]["issues"]}
+        assert "reader_fallback" in codes

@@ -21,6 +21,13 @@ class ReaderError(Exception):
         self.reader_name = reader_name
 
 
+class ReaderUnavailableError(ReaderError):
+    """Okuma servisi geçici olarak kullanılamıyor (kota, yoğunluk, zaman aşımı, bağlantı ya da eksik anahtar).
+
+    Belgenin kendisinde sorun yoktur; başka bir okuyucuyla okunabilir (bkz. `fallback.FallbackScanReader`).
+    """
+
+
 class ScannedDocumentError(ReaderError):
     """Belgede metin katmanı yok (taranmış PDF); içerik ancak OCR ile okunabilir."""
 

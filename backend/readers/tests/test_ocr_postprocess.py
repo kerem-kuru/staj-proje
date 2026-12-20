@@ -8,7 +8,10 @@ from readers.ocr.postprocess import (
     normalize_academic_year,
     normalize_date,
     normalize_phone,
+    normalize_email,
     normalize_yes_no,
+    restore_domain_dots,
+    restore_email,
     restore_from_lexicon,
     tidy_punctuation,
 )
@@ -150,3 +153,86 @@ def test_nationality_tc_tolerates_one_letter():
 def test_identity_split_before_digit_fix():
     assert FieldPostprocessor().process_field("national_id", "10000000146/T.C.") == "10000000146 / T.C."
     assert FieldPostprocessor().process_field("national_id", "10000000146 ! T.C.") == "10000000146 / T.C."
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("90 506 553 37 85", "+90 506 553 37 85"),  # '+' hiç okunmamış
+        (".90 262 371 20 10", "+90 262 371 20 10"),  # '+' nokta olarak okunmuş
+        ("*90 262 644 33 00", "+90 262 644 33 00"),
+        ("290 533 282 67 76", "+90 533 282 67 76"),  # '+' rakam olarak okunmuş
+        ("+290 533 282 67 76", "+90 533 282 67 76"),  # '+' okunmuş, yanına rakam eklenmiş
+        ("1+90 551 337 2373", "+90 551 337 23 73"),
+    ],
+)
+def test_lost_plus_sign_before_country_code_is_restored(raw, expected):
+    assert normalize_phone(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["0551 337 23 73", "555 123 45 67", "+90262 32145661", "+19055512345678"])
+def test_phone_without_country_code_or_with_wrong_digit_count_is_left_alone(raw):
+    """Ülke kodu yazılmamış ya da hane sayısı tutmayan numaraya +90 eklenmez: biçim kuralı hatayı raporlar."""
+    assert normalize_phone(raw) == raw
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("korfezyazilimcom", "korfezyazilim.com"),
+        ("marmaraelektronikcomtr", "marmaraelektronik.com.tr"),
+        ("ogrenci.edutr", "ogrenci.edu.tr"),
+        ("ornek.com.tr", "ornek.com.tr"),
+        ("caspiansoftaz", "caspiansoftaz"),  # uzantı tanınmıyor: dokunulmaz
+    ],
+)
+def test_domain_dots_are_restored_before_known_suffixes(raw, expected):
+    assert restore_domain_dots(raw) == expected
+
+
+def test_email_dots_dropped_by_ocr():
+    assert normalize_email("staj@korfezyazilimcom") == "staj@korfezyazilim.com"
+    assert normalize_email("ik@marmaraelektronikcomtr") == "ik@marmaraelektronik.com.tr"
+
+
+def test_handwritten_at_sign_read_as_letter_is_restored_with_known_domain():
+    assert restore_email("elfarslanbogrenciedutr", ["ogrenci.edu.tr"]) == "elfarslan@ogrenci.edu.tr"
+    # '@' hiç okunmamış: son karakter '@' benzeri değil, kullanıcı adına dokunulmaz
+    assert restore_email("ikkocaelibilisimcomtr", ["kocaelibilisim.com.tr"]) == "ik@kocaelibilisim.com.tr"
+
+
+def test_expected_username_decides_whether_last_letter_was_the_at_sign():
+    """'ayse.kaya' + düşmüş '@': son 'a' harfi '@' değil, kullanıcı adının parçası."""
+    expected = ["ayse.kaya@ogrenci.edu.tr"]
+    assert restore_email("ayse.kayaogrenciedutr", ["ogrenci.edu.tr"], expected) == "ayse.kaya@ogrenci.edu.tr"
+
+
+def test_email_with_at_takes_known_domain_spelling_only_when_letters_match():
+    assert restore_email("rashadalyev@ogrenciedu.tr", ["ogrenci.edu.tr"]) == "rashadalyev@ogrenci.edu.tr"
+    assert restore_email("a@baska.com", ["ornek.com"]) == "a@baska.com"
+
+
+def test_unrecognizable_email_is_not_invented():
+    assert restore_email("edfarslmdorenedatr", ["ogrenci.edu.tr"]) == "edfarslmdorenedatr"
+    assert restore_email("ornekcomtr", []) == "ornekcomtr"
+
+
+def test_company_website_and_emails_repair_each_other():
+    processed = FieldPostprocessor().process(
+        {
+            "company_website": "caspiansoftaz",
+            "company_email": "hr@caspiansoft.az",
+            "supervisor_email": "elnur.hasanovdcaspiansoftaz",
+        }
+    )
+    assert processed == {
+        "company_website": "caspiansoft.az",
+        "company_email": "hr@caspiansoft.az",
+        "supervisor_email": "elnur.hasanov@caspiansoft.az",
+    }
+
+
+def test_student_email_in_contact_cell_uses_record_domain():
+    processor = FieldPostprocessor({"student_email": ["rashad.aliyev@ogrenci.edu.tr"]})
+    contact = processor.process_field("_contact", "rashadalyevbogrenciedutr / 90 530 944 49 74")
+    assert contact == "rashadalyev@ogrenci.edu.tr / +90 530 944 49 74"

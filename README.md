@@ -29,7 +29,9 @@ Sistem yalnızca Ek-16 işler: farklı bir belge yüklenirse reddedilir.
 - Başvuruları statü, bölüm, okuma yöntemi (PDF/Word/tarama), Google Form durumu, yükleme ve staj tarihine göre
   filtreler, arar ve sıralar; raporlarını, okunan bilgileri ve geçmişini inceler. Tamamlananlar ayrı sekmededir.
 - "Raporlar" sayfasında statü/bölüm dağılımı, en sık hatalar, en çok hata alan alanlar ve okuma yöntemlerini görür;
-  filtrelenmiş listeyi bulgularıyla birlikte Excel raporu olarak indirir.
+  Google Form'a gönderilen başvuru ve gönderim sayısını, her öğrencinin form kaydını ve forma gönderilen yanıtları
+  (önceki gönderimler dahil) inceler; filtrelenmiş listeyi bulgularıyla ve "Google Form" sayfasıyla (son gönderimdeki
+  yanıtlar soru başına sütun) birlikte Excel raporu olarak indirir.
 - Onaylanan belgeyi "Tamamlandı" olarak işaretler ya da gerekçe yazarak geri çevirir.
 - Tamamlanan belgelerden fakültenin Ek-17 (MF-OGR-EK-17 Staj Başvuru Listesi) Excel şablonunu otomatik üretir.
 
@@ -76,7 +78,7 @@ otomatik seçilir:
 |-------|---------|
 | Bilgisayarda doldurulup PDF kaydedilmiş Ek-16 | PDF tablo hücreleri (pdfplumber) |
 | Word (.docx) | Word tabloları ve onay kutusu denetimleri (python-docx) |
-| Taranmış PDF, JPEG, PNG, içine taranmış sayfa yapıştırılmış Word | Tarama okuyucusu (`SCAN_READER`): PaddleOCR (varsayılan), Gemini ya da TrOCR |
+| Taranmış PDF, JPEG, PNG, içine taranmış sayfa yapıştırılmış Word | Öğrencinin yüklerken seçtiği tarama okuyucusu: PaddleOCR ya da (KVKK onayıyla) Gemini; seçim yoksa `SCAN_READER` (PaddleOCR varsayılan, Gemini ya da TrOCR) |
 | Eski Word (.doc) | Okunamaz; .docx ya da PDF olarak kaydetmesi istenir |
 
 **PaddleOCR okuyucu (varsayılan):** Tanıma modeli tek satır okuduğu için sayfa önce boş Ek-16 şablonuna
@@ -87,14 +89,25 @@ tarih/telefon biçimi, öğrencinin kaydıyla sözlük destekli Türkçe karakte
 onay kısımları mürekkep yoğunluğundan anlaşılır. Belge sunucudan dışarı çıkmaz. PaddleOCR'ın kendi çalışma ortamı
 PaddlePaddle Python 3.14'ü desteklemediği için aynı modellerin ONNX hâli RapidOCR + ONNX Runtime ile çalıştırılır.
 Güven puanı karakter olasılıklarının ortalamasıdır ve yanlış okunan alanlarda bile yüksek çıkabildiği için
-"kontrol edin" eşiği PaddleOCR'a ayrı ayarlanmıştır (`PADDLEOCR_LOW_CONFIDENCE`, 0,85).
+"kontrol edin" eşiği PaddleOCR'a ayrı ayarlanmıştır (`PADDLEOCR_LOW_CONFIDENCE`, 0,85). El yazısında '@' işareti
+çoğu zaman 'D', 'B', 'O' okunduğu için e-posta hücrelerinde '@' okunmamışsa modelin bütün karakter olasılıklarından
+'@'ın en olası yeri aranır (kısıtlı CTC kod çözme, `readers/ocr/ctc.py`); model '@' görmüyorsa zorlanmaz.
+
+**Okuma yöntemi seçimi:** Öğrenci taranmış/fotoğraflanmış belge için yükleme ekranında PaddleOCR (sunucuda okunur)
+ya da Gemini (el yazısında daha doğru) seçer. Gemini yalnızca `GEMINI_API_KEY` tanımlıysa sunulur ve seçilirse
+belgenin Google'a gönderilmesine açık rıza kutusu işaretlenmeden yükleme yapılamaz (sunucu da denetler; onay anı
+`Document.external_consent_at` alanına kaydedilir). Seçim belgeye kaydedilir (`Document.scan_reader`); metin katmanlı
+PDF ve Word tablosu seçimden bağımsız doğrudan okunur. Gemini geçici olarak kullanılamazsa (429 kota, 5xx yoğunluk,
+zaman aşımı, bağlantı hatası) belge `SCAN_FALLBACK_READER` (varsayılan paddleocr) ile okunur ve denetim raporuna
+"Gemini ile okunamadı, PaddleOCR ile okundu" uyarısı eklenir (`readers/fallback.py`); belge Ek-16 değilse ya da anahtar
+geçersizse yedeğe geçilmez, hata olduğu gibi raporlanır.
 
 **Gemini okuyucu (`SCAN_READER=gemini`):** Belge, Gemini'nin `generateContent` ucuna gönderilir; model formdaki değerleri
 sabit bir JSON şemasına göre ham metin olarak döndürür (tahmin etmemesi, boş alanı boş bırakması istenir). Ham
 metinler PDF/Word okuyucularıyla aynı ayrıştırıcılardan geçer, yani denetim kuralları değişmez. Görüntüden okunan
 belgede ad/adres gibi alanlarda küçük harf hatalarına veri setiyle karşılaştırırken pay tanınır. Kota (429) ya da
-yoğunluk (503) hatasında kendiliğinden tekrar denenmez (ücretsiz katmanda her deneme kotadan düşer); öğrenciye
-açıklayıcı mesaj gösterilir. **KVKK:** belge içeriği (kimlik no, adres, telefon) Google'a gönderilir. Ücretsiz
+yoğunluk (503) hatasında kendiliğinden tekrar denenmez (ücretsiz katmanda her deneme kotadan düşer); belge yedek
+okuyucuyla (PaddleOCR) okunur. **KVKK:** belge içeriği (kimlik no, adres, telefon) Google'a gönderilir. Ücretsiz
 katmanda Google gönderilen veriyi ürünlerini geliştirmek için kullanabilir; gerçek öğrenci verisiyle kullanmadan
 önce kurum onayı ve ücretli katman gerekir. Denemeler kurgusal veriyle yapılmıştır.
 
@@ -224,7 +237,9 @@ Tüm yanıtlar JSON biçimindedir. Hatalar her zaman `{"detail": "...", "errors"
 | PUT | `/api/documents/{id}/google-form/` | sahibi / yönetici | `{form_url}` doğrular ve kaydeder; geçersizse 400 |
 | POST | `/api/documents/{id}/google-form/submit/` | yönetici | tamamlanan belgeyi forma şimdi (yeniden) gönder |
 | GET | `/api/documents/stats/?filtreler` | yönetici | statü/bölüm/hata/OCR istatistikleri |
+| GET | `/api/documents/google-forms/?filtreler` | yönetici | Google Form kayıtları ve forma gönderilen yanıtlar |
 | GET | `/api/documents/report/?filtreler` | yönetici | filtrelenmiş başvuruların Excel raporu |
+| GET | `/api/documents/scan-readers/` | öğrenci | yüklemede sunulan tarama okuyucuları (PaddleOCR, anahtar varsa Gemini) |
 | GET | `/api/exports/ek17/?ids=&department=` | yönetici | tamamlanan belgelerden Ek-17 (xlsx) |
 | POST | `/api/documents/{id}/reject/` | yönetici | `{note}` ile geri çevir |
 | GET | `/api/students/?q=` | yönetici | öğrenci listesi |
@@ -242,8 +257,9 @@ backend/
                      arka plan işleme, filtreler, yönetici raporları
   validation/        denetim kuralları, denetim motoru, rapor
   readers/           belge okuyucular: PDF, Word, otomatik seçici, şablonlar (templates/)
-  readers/gemini.py  Gemini tarama okuyucusu (varsayılan)
-  readers/ocr/       TrOCR (devre dışı): şablon, hizalama, görüntü işleme, tanıyıcı, son işlem, OCR okuyucu
+  readers/gemini.py  Gemini tarama okuyucusu (öğrenci seçerse)
+  readers/fallback.py Gemini kullanılamazsa PaddleOCR'a geçen bileşik okuyucu
+  readers/ocr/       PaddleOCR / TrOCR: şablon, hizalama, görüntü işleme, tanıyıcı, kısıtlı CTC, son işlem, OCR okuyucu
   internship_forms/  Google Form doğrulama ve otomatik doldurma
   exports/           Ek-17 Excel üretimi (templates/ek17_sablon.xlsx)
 frontend/src/

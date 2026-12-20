@@ -8,8 +8,14 @@ düzeltir:
   * Sayısal parçalar (kimlik no, öğrenci no, tarih, telefon, gün sayısı): çoğunluğu rakam olan
     kelimelerde karışan harfler rakama çevrilir (karışıklık tablosu).
   * Tarih: rakamlar GG.AA.YYYY kalıbına oturtulur.
-  * Telefon: '+' ile başlayan numaranın boşlukları +90 xxx xxx xx xx düzenine getirilir; '+90'
-    yazılmamışsa EKLENMEZ (biçim kuralının ihlali gizlenmesin).
+  * Telefon: numara +90 xxx xxx xx xx düzenine getirilir. Küçük '+' işareti OCR'da sık sık kaybolur
+    ya da başka bir işarete dönüşür ('*90', '.90', '190', '+290', '90 555…'); ülke kodu 90 okunmuşsa
+    '+' geri konur. Ülke kodu hiç yazılmamışsa ('0555…', '555…') +90 EKLENMEZ (biçim kuralının
+    ihlali gizlenmesin).
+  * E-posta / web adresi: noktası düşmüş uzantılar geri konur ('ornekcomtr' -> 'ornek.com.tr');
+    '@' okunmamışsa (el yazısında sık sık 'd', 'b', 'o' okunur) bilinen alan adlarından yeri bulunur.
+    Bilinen alan adları: öğrencinin kayıttaki e-postası ve formun kendi içindeki staj yeri web adresi
+    ile e-postaları (aynı firmanın adresleri birbirini doğrular).
   * E/H alanları: tek harf beklendiği için ilk harfe bakılır.
   * Sözlük destekli Türkçe karakter geri kazanımı: OCR metni, aksan ve büyük/küçük harf farkı
     yok sayıldığında beklenen değerlerden biriyle (öğrencinin veri setindeki adı, adresi,
@@ -109,17 +115,29 @@ def normalize_date(text: str) -> str:
 def normalize_phone(text: str) -> str:
     fixed = fix_numeric_tokens(text, numeric_field=True)
     compact = re.sub(r"[\s().-]", "", fixed)
-    digits = re.sub(r"\D", "", compact)
-    if compact.startswith("+") and len(digits) == 12 and digits.startswith("90"):
-        return _format_tr_phone(digits[2:])
-    # El yazısındaki '+' işareti TrOCR'da sık sık '1', '4' ya da 't' olarak okunur ('+90 262…' -> '190262…').
-    # 13 karakterlik, 2. ve 3. karakteri '90' olan dizi başka bir telefon biçimine uymadığı için '+90' sayılır.
-    if len(compact) == 13 and compact[1:].isdigit() and compact[1:3] == "90" and compact[0] in "+14tT":
-        return _format_tr_phone(compact[3:])
-    # PaddleOCR ise '+' işaretini okuyup ardına bir de '1' ekleyebiliyor ('+190 555…').
-    if len(compact) == 14 and compact[0] == "+" and compact[1] in "14" and compact[2:4] == "90" and compact[2:].isdigit():
-        return _format_tr_phone(compact[4:])
-    return fixed  # '+90' yazılmamışsa dokunulmaz; biçim kuralı hatayı raporlar
+    national = _national_after_plus90(compact)
+    return _format_tr_phone(national) if national else fixed  # ülke kodu yoksa dokunulmaz; biçim kuralı raporlar
+
+
+# Türkiye'de ulusal numara (ülke kodundan sonraki 10 hane) 2-4 (sabit hat), 5 (mobil) ya da 8 (850) ile başlar.
+_NATIONAL = r"([2-58]\d{9})"
+_PLUS90_PATTERNS = (
+    re.compile(r"\+90" + _NATIONAL),  # doğru okunmuş
+    # '+' başka bir işaret, harf ya da rakam olarak okunmuş: '*90…', '•90…', 't90…', '190…', '290…'
+    re.compile(r"(?:[^\w\s]|[a-zA-Z_]|\d)90" + _NATIONAL),
+    # '+' okunmuş ama yanına bir karakter eklenmiş: '+190…', '+290…', '1+90…'
+    re.compile(r"(?:\+\d|[^+]\+)90" + _NATIONAL),
+    # '+' hiç okunmamış: ülke kodu 90 ile başlayan 12 hane. 0 ile başlayan 11 haneli ulusal yazım buna uymaz.
+    re.compile(r"90" + _NATIONAL),
+)
+
+
+def _national_after_plus90(compact: str) -> str | None:
+    for pattern in _PLUS90_PATTERNS:
+        match = pattern.fullmatch(compact)
+        if match:
+            return match.group(1)
+    return None
 
 
 def _format_tr_phone(national: str) -> str:
@@ -131,10 +149,86 @@ def _format_tr_phone(national: str) -> str:
 _DOMAIN_SUFFIX = re.compile(r"[-,](?=(?:com|edu|org|net|gov|bel|k12|av|gen|tr)\b)")
 
 
+_TLD = r"(?:com|net|org|edu|gov|info|biz)"
+_EMAIL_SHAPE = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$")
+# El yazısındaki '@' işaretinin OCR'da okunduğu karakterler
+_AT_RING = re.compile(r"@[OD]")
+_AT_LOOKALIKES = frozenset("abdoqg069©&")
+
+
+def restore_domain_dots(domain: str) -> str:
+    """Noktası düşmüş bilinen uzantıları geri koyar: 'ornekcomtr' -> 'ornek.com.tr', 'ornek.comtr' -> 'ornek.com.tr'.
+
+    Yalnızca yaygın uzantılara (com, net, org, edu, gov, info, biz; ardından isteğe bağlı tr) bakılır;
+    uzantısı tanınmayan alan adına dokunulmaz.
+    """
+    domain = domain.strip(".")
+    if "." not in domain:
+        match = re.fullmatch(rf"(.+?)({_TLD})(tr)?", domain)
+        if match:
+            return f"{match[1]}.{match[2]}" + (".tr" if match[3] else "")
+        return domain
+    return re.sub(rf"\.({_TLD})tr$", r".\1.tr", domain)
+
+
 def normalize_email(text: str) -> str:
-    text = text.replace(" ", "").replace("(at)", "@").replace("©", "@").lower()
-    text = _DOMAIN_SUFFIX.sub(".", text)
-    return text.strip(".,-\"'(")
+    text = text.replace(" ", "").replace("(at)", "@").replace("©", "@")
+    # El yazısındaki '@' işaretinin dış çemberi ayrıca büyük 'O' ya da 'D' okunabilir ('k@Omarmara',
+    # 'ayse@Dogrenci'). E-posta küçük harfle yazıldığı için '@'tan hemen sonraki büyük 'O'/'D' silinir;
+    # küçük harflere dokunulmaz ('@ogrenci', '@dogus').
+    text = _AT_RING.sub("@", text).lower()
+    text = _DOMAIN_SUFFIX.sub(".", text).strip(".,-\"'(")
+    local, at, domain = text.partition("@")
+    return f"{local}@{restore_domain_dots(domain)}" if at else text
+
+
+def _alnum(text: str) -> str:
+    return re.sub(r"[\W_]+", "", fold(text))
+
+
+def domain_of(email: str) -> str:
+    """İyi biçimli bir e-postanın alan adı ('' değilse)."""
+    return email.partition("@")[2] if _EMAIL_SHAPE.match(email or "") else ""
+
+
+def restore_email(text: str, domains: Iterable[str], expected_locals: Iterable[str] = ()) -> str:
+    """'@' işareti okunmamış ya da alan adı bozulmuş e-postayı bilinen alan adlarıyla onarır.
+
+    * '@' yoksa: metnin sonu, bilinen bir alan adına (noktalar yok sayılarak) en fazla küçük bir
+      farkla uyuyorsa ayrım noktası orasıdır. Hemen öncesindeki karakter '@'ın okunduğu tipik
+      karakterlerdense ('d', 'b', 'o'…) o karakter '@' sayılır; değilse '@' hiç okunmamıştır. Beklenen
+      kullanıcı adı biliniyorsa (öğrencinin kaydı) iki yorumdan ona yakın olanı seçilir.
+    * '@' varsa: alan adı noktalar dışında bilinen bir alan adıyla aynıysa o yazım alınır.
+    İyi biçimli bir e-postaya ve hiçbir bilinen alan adına uymayan metne dokunulmaz.
+    """
+    if not text:
+        return text
+    known = [(domain, _alnum(domain)) for domain in dict.fromkeys(domains) if domain and "." in domain]
+    local, at, domain = text.partition("@")
+    if at:  # yalnızca noktaları farklıysa bilinen yazım alınır ('ogrenciedu.tr' -> 'ogrenci.edu.tr')
+        return next((f"{local}@{name}" for name, key in known if _alnum(domain) == key), text)
+    if _EMAIL_SHAPE.match(text):
+        return text
+
+    best: tuple[int, int, str] | None = None  # (uzaklık, -ayrım noktası, alan adı)
+    for name, key in known:
+        for split in range(1, len(text)):
+            tail = _alnum(text[split:])
+            if abs(len(tail) - len(key)) > 2:
+                continue
+            distance = levenshtein(tail, key)
+            if distance <= max(1, len(key) // 8) and (best is None or (distance, -split) < best[:2]):
+                best = (distance, -split, name)
+    if best is None:
+        return text
+    local = text[: -best[1]].rstrip(".")
+    options = [local]
+    if len(local) > 1 and local[-1] in _AT_LOOKALIKES:
+        options.insert(0, local[:-1])  # varsayılan: son karakter yanlış okunmuş '@'
+    expected = [_alnum(item.partition("@")[0]) for item in expected_locals if item]
+    if expected:
+        options.sort(key=lambda option: min(levenshtein(_alnum(option), want) for want in expected))
+    return f"{options[0]}@{best[2]}"
 
 
 # E/H soruları iki değerli kapalı bir kümedir; tek harfi tanımada TrOCR'ın sık yaptığı şekil benzerliği
@@ -211,7 +305,22 @@ class FieldPostprocessor:
         self._lexicon = lexicon or {}
 
     def process(self, raw: dict[str, str]) -> dict[str, str]:
-        return {name: self.process_field(name, text) for name, text in raw.items()}
+        processed = {name: self.process_field(name, text) for name, text in raw.items()}
+        return self._repair_company_addresses(processed)
+
+    @staticmethod
+    def _repair_company_addresses(values: dict[str, str]) -> dict[str, str]:
+        """Staj yeri web adresi ve e-postaları çoğunlukla aynı alan adını taşır: biri doğru okunduysa
+        ötekilerdeki düşmüş '@' ya da noktalar onunla onarılır."""
+        website = values.get("company_website", "")
+        domains = [website] + [domain_of(values.get(name, "")) for name in EMAIL_FIELDS]
+        for name in EMAIL_FIELDS:
+            if values.get(name):
+                values[name] = restore_email(values[name], domains)
+        if website and "." not in website:
+            values["company_website"] = next(
+                (domain for domain in domains[1:] if domain and _alnum(domain) == _alnum(website)), website)
+        return values
 
     def process_field(self, field_name: str, text: str) -> str:
         text = " ".join(text.split())
@@ -224,7 +333,7 @@ class FieldPostprocessor:
         elif field_name in NUMERIC_FIELDS:
             text = fix_numeric_tokens(text, numeric_field=True)
         elif field_name == "company_website":
-            text = _DOMAIN_SUFFIX.sub(".", text.replace(" ", "").lower()).strip(".,-\"'(")
+            text = restore_domain_dots(_DOMAIN_SUFFIX.sub(".", text.replace(" ", "").lower()).strip(".,-\"'("))
         elif field_name in YES_NO_FIELDS:
             text = normalize_yes_no(text)
         elif field_name in PHONE_FIELDS:
@@ -268,6 +377,8 @@ class FieldPostprocessor:
             parts = [text[: match.start()], text[match.end() :]] if match else [text]
         email = normalize_email(parts[0])
         if "student_email" in self._lexicon:
-            email = restore_from_lexicon(email, self._lexicon["student_email"])
+            expected = self._lexicon["student_email"]
+            email = restore_email(email, [domain_of(item) for item in expected], expected)
+            email = restore_from_lexicon(email, expected)
         phone = normalize_phone(parts[1]) if len(parts) > 1 else ""
         return f"{email} / {phone}".strip(" /")

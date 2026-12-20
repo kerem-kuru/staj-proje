@@ -8,7 +8,9 @@ belgenin nasıl okunduğundan bağımsız kalır.
 Notlar:
   * Ek bağımlılık yoktur (urllib); anahtar `GEMINI_API_KEY` ortam değişkeninden okunur.
   * 429 (kota) ve 503 (yoğunluk) yanıtlarında kendiliğinden tekrar denenmez: ücretsiz katmanda her
-    deneme günlük kotadan düşer. Hata kullanıcıya açıklanır, belge yeniden yüklenebilir.
+    deneme günlük kotadan düşer. Bu geçici hatalar (zaman aşımı, bağlantı, eksik anahtar dahil)
+    `ReaderUnavailableError` olarak bildirilir; öğrenci Gemini'yi seçtiyse belge PaddleOCR ile okunur
+    (`fallback.FallbackScanReader`).
   * KVKK: belge içeriği Google'a gönderilir. Gerçek öğrenci verisiyle kullanmadan önce kurum onayı ve
     ücretli (verinin eğitimde kullanılmadığı) katman gerekir.
 """
@@ -22,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 
-from .base import DocumentReader, ReaderError
+from .base import DocumentReader, ReaderError, ReaderUnavailableError
 from .ek16 import Ek16Data
 from .parsing import split_identity
 
@@ -30,6 +32,10 @@ if TYPE_CHECKING:
     from documents.models import Document
 
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+# Geçici durumlar: kota (429) ve sunucu tarafı yoğunluk/arıza (5xx). Belge başka okuyucuyla okunabilir.
+TRANSIENT_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
+TIMEOUT_MESSAGE = "Gemini zamanında yanıt vermedi; belgeyi birkaç dakika sonra yeniden yükleyin."
 
 MIME_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 
@@ -109,7 +115,7 @@ class GeminiClient:
 
     def extract_json(self, content: bytes, mime_type: str) -> dict[str, Any]:
         if not self._api_key:
-            raise ReaderError("Taranmış belge okuma için Gemini API anahtarı (GEMINI_API_KEY) tanımlı değil.")
+            raise ReaderUnavailableError("Taranmış belge okuma için Gemini API anahtarı (GEMINI_API_KEY) tanımlı değil.")
         generation_config: dict[str, Any] = {
             "temperature": 0,
             "responseMimeType": "application/json",
@@ -135,13 +141,16 @@ class GeminiClient:
             with urllib.request.urlopen(request, timeout=self._timeout) as response:
                 payload = json.load(response)
         except urllib.error.HTTPError as exc:
-            raise ReaderError(self._http_error_message(exc.code)) from exc
+            error = ReaderUnavailableError if exc.code in TRANSIENT_HTTP_CODES else ReaderError
+            raise error(self._http_error_message(exc.code)) from exc
         except (socket.timeout, TimeoutError) as exc:
-            raise ReaderError("Gemini zamanında yanıt vermedi; belgeyi birkaç dakika sonra yeniden yükleyin.") from exc
+            raise ReaderUnavailableError(TIMEOUT_MESSAGE) from exc
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, (socket.timeout, TimeoutError)):
-                raise ReaderError("Gemini zamanında yanıt vermedi; belgeyi birkaç dakika sonra yeniden yükleyin.") from exc
-            raise ReaderError("Gemini servisine ulaşılamadı; internet bağlantısını kontrol edip yeniden deneyin.") from exc
+                raise ReaderUnavailableError(TIMEOUT_MESSAGE) from exc
+            raise ReaderUnavailableError(
+                "Gemini servisine ulaşılamadı; internet bağlantısını kontrol edip yeniden deneyin."
+            ) from exc
         return self._parse(payload)
 
     @staticmethod

@@ -51,6 +51,11 @@ class Document(models.Model):
     plan_end = models.DateField("seçilen bitiş", null=True, blank=True)
     plan_weekdays = models.JSONField("seçilen haftalık günler", default=list, blank=True)
     engineer_department = models.CharField("mühendisin mezun olduğu bölüm", max_length=150, blank=True)
+    # Taranmış belge/fotoğraf için öğrencinin seçtiği okuyucu (paddleocr | gemini); boşsa SCAN_READER ayarı.
+    # Metin katmanlı PDF ve Word tablosu her durumda doğrudan okunur.
+    scan_reader = models.CharField("tarama okuyucusu", max_length=20, blank=True)
+    # Belgenin kurum dışındaki bir servise (Gemini) gönderilmesine öğrencinin onay verdiği an (KVKK kaydı)
+    external_consent_at = models.DateTimeField("dış servis onayı", null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -84,6 +89,11 @@ class Document(models.Model):
     def transition_to(self, target: DocumentStatus) -> None:
         DocumentWorkflow.ensure_transition(self.status, target)
         self.status = target
+
+    def choose_scan_reader(self, name: str, consented_at: Any = None) -> None:
+        """Taranmış belge okuyucusunu kaydeder; dış servis seçildiyse onay anı da kaydedilir."""
+        self.scan_reader = name
+        self.external_consent_at = consented_at
 
     def replace_file(self, new_file: Any, plan_start: date, plan_end: date, plan_weekdays: list[int]) -> None:
         """Hatalı/Eksik belgenin düzeltilmiş halini alır ve akışı başa sarar."""

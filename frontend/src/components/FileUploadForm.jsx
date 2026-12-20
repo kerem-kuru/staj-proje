@@ -2,7 +2,13 @@ import { useState } from 'react'
 import { getErrorMessage } from '../api/errors'
 import { ErrorMessage } from './ErrorMessage'
 
-export function FileUploadForm({ onUpload, accept = '.pdf,.doc,.docx,.jpg,.jpeg,.png', buttonLabel = 'Evrak Yükle' }) {
+// validate: yüklemeden önce çağrılır; hata mesajı döndürürse dosya gönderilmez.
+export function FileUploadForm({
+  onUpload,
+  accept = '.pdf,.doc,.docx,.jpg,.jpeg,.png',
+  buttonLabel = 'Evrak Yükle',
+  validate = () => '',
+}) {
   const [file, setFile] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -11,6 +17,11 @@ export function FileUploadForm({ onUpload, accept = '.pdf,.doc,.docx,.jpg,.jpeg,
     event.preventDefault()
     if (!file) {
       setError('Lütfen bir dosya seçin.')
+      return
+    }
+    const problem = validate()
+    if (problem) {
+      setError(problem)
       return
     }
     setBusy(true)

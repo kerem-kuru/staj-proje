@@ -180,3 +180,60 @@ class _SameText(TextRecognizer):
 
     def recognize(self, lines):
         return [Recognition(self.text, 0.9) for _ in lines]
+
+
+def test_specks_next_to_text_are_kept_isolated_specks_removed():
+    """Küçük yazıdaki nokta ('ornek.com') ve 'i' noktası yazının yanında kalır; uzaktaki toz silinir."""
+    import numpy as np
+
+    from readers.ocr.imaging import _remove_specks
+
+    ink = np.zeros((30, 80), np.uint8)
+    ink[10:20, 10:14] = 255  # harf gövdesi
+    ink[18:20, 16:18] = 255  # nokta: 2x2 piksel, harfin hemen yanında
+    ink[5:7, 60:62] = 255  # toz: 2x2 piksel, yazıdan uzakta
+    ink[25, 40] = 255  # tek piksel gürültü
+    cleaned = _remove_specks(ink)
+    assert cleaned[18:20, 16:18].all()
+    assert not cleaned[5:7, 60:62].any() and cleaned[25, 40] == 0
+
+
+def test_small_misalignment_is_refined_with_ecc():
+    """ORB'nin birkaç piksel kaydırdığı hizalama ECC ile düzeltilir."""
+    import numpy as np
+
+    from readers.ocr.alignment import FormAligner, _printed_similarity
+    from readers.ocr.template import load_template
+
+    template = load_template()
+    width, height = template.size
+    shifted = np.float64([[1.0, 0.004, 3.0], [-0.003, 1.0, -2.5], [0, 0, 1]])
+    misaligned = cv2.warpPerspective(template.gray, shifted, (width, height), borderValue=255)
+    before = _printed_similarity(misaligned, template)
+    refined = FormAligner._refine(template.gray, shifted, misaligned, template)
+    assert refined is not None
+    assert before < 0.95 < _printed_similarity(refined, template)
+
+
+def test_poorly_aligned_form_is_rejected_instead_of_guessed(scan, monkeypatch):
+    """İnce hizalamadan sonra da şablon tam oturmuyorsa kayan çizgiler 'yazı' sanılmasın: belge reddedilir."""
+    from readers.ocr import alignment
+
+    monkeypatch.setattr(alignment, "_printed_similarity", lambda aligned, template: 0.7)
+    with pytest.raises(ReaderError, match="güvenilir biçimde hizalanamadı"):
+        ocr_read(scan, "egik.jpg")
+
+
+def test_email_cells_are_marked_for_constrained_decoding(scan):
+    """Okuyucu e-posta hücrelerinin satırlarını tanıyıcıya hücre adıyla işaretler."""
+
+    class GroupRecorder(RecordingRecognizer):
+        def recognize_fields(self, lines, email_groups):
+            self.groups = list(email_groups)
+            return self.recognize(lines)
+
+    recognizer = GroupRecorder()
+    ocr_read(scan, "ek16.jpg", recognizer)
+    marked = {group for group in recognizer.groups if group}
+    assert marked == {"company_email", "supervisor_email", "_contact"}
+    assert len(recognizer.groups) == len(recognizer.images)

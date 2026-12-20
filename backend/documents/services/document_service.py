@@ -9,6 +9,7 @@ from datetime import date
 
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from accounts.models import User
@@ -48,10 +49,17 @@ class DocumentService:
     # --- Öğrenci işlemleri -----------------------------------------------
 
     def upload(
-        self, student: StudentProfile, file: UploadedFile, plan_start: date, plan_end: date, plan_weekdays: list[int]
+        self,
+        student: StudentProfile,
+        file: UploadedFile,
+        plan_start: date,
+        plan_end: date,
+        plan_weekdays: list[int],
+        scan_reader: str = "",
+        external_consent: bool = False,
     ) -> Document:
         with transaction.atomic():
-            document = Document.objects.create(
+            document = Document(
                 student=student,
                 file=file,
                 original_filename=file.name,
@@ -59,15 +67,26 @@ class DocumentService:
                 plan_end=plan_end,
                 plan_weekdays=plan_weekdays,
             )
+            document.choose_scan_reader(scan_reader, timezone.now() if external_consent else None)
+            document.save()
         return self._schedule(document)
 
     def reupload(
-        self, user: User, document: Document, file: UploadedFile, plan_start: date, plan_end: date, plan_weekdays: list[int]
+        self,
+        user: User,
+        document: Document,
+        file: UploadedFile,
+        plan_start: date,
+        plan_end: date,
+        plan_weekdays: list[int],
+        scan_reader: str = "",
+        external_consent: bool = False,
     ) -> Document:
         self._ensure_can_modify(user, document)
         old_file_name = document.file.name
         with transaction.atomic():
             document.replace_file(file, plan_start, plan_end, plan_weekdays)
+            document.choose_scan_reader(scan_reader, timezone.now() if external_consent else None)
             document.save()
         if old_file_name:
             document.file.storage.delete(old_file_name)

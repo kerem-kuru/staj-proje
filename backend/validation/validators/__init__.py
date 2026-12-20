@@ -12,7 +12,7 @@ from .formats import (
     TurkishIdValidator,
 )
 from .internship import InternshipDatesValidator, WorkDaysValidator
-from .ocr import OcrConfidenceValidator
+from .ocr import OcrConfidenceValidator, ReaderFallbackValidator
 from .required_fields import RequiredFieldsValidator, UnparsedValuesValidator
 from .signature import SignatureValidator
 from .student_identity import StudentIdentityValidator
@@ -23,6 +23,7 @@ def default_validators() -> list[BaseValidator]:
     return [
         RequiredFieldsValidator(),
         UnparsedValuesValidator(),
+        ReaderFallbackValidator(),
         OcrConfidenceValidator(),
         StudentIdentityValidator(),
         NationalIdValidator(),
@@ -60,6 +61,7 @@ __all__ = [
     "NationalIdValidator",
     "OcrConfidenceValidator",
     "PhoneFormatValidator",
+    "ReaderFallbackValidator",
     "RequiredFieldsValidator",
     "SignatureValidator",
     "StudentIdentityValidator",

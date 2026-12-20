@@ -12,6 +12,8 @@ import { PlanSummary } from '../../components/PlanSummary'
 import { ProcessingNotice } from '../../components/ReadMethod'
 import { readMethodLabel } from '../../components/readMethodLabels'
 import { ReportView } from '../../components/ReportView'
+import { EMPTY_SCAN_CHOICE, scanChoiceError } from '../../components/scanChoice'
+import { ScanReaderChoice } from '../../components/ScanReaderChoice'
 import { StatusBadge } from '../../components/StatusBadge'
 import { usePolling } from '../../components/usePolling'
 
@@ -21,13 +23,21 @@ function ReuploadForm({ doc, onDone }) {
     end: doc.plan_end ?? '',
     weekdays: doc.plan_weekdays,
   })
+  // Önceki seçim korunur; Gemini için KVKK onayı her yüklemede yeniden istenir.
+  const [scan, setScan] = useState({
+    ...EMPTY_SCAN_CHOICE,
+    reader: doc.scan_reader ?? '',
+    external: doc.scan_reader === 'gemini',
+  })
 
   return (
     <>
       <InternshipPlanFields plan={plan} onChange={setPlan} />
+      <ScanReaderChoice choice={scan} onChange={setScan} />
       <FileUploadForm
         buttonLabel="Yeniden yükle"
-        onUpload={(file) => documentsApi.reupload(doc.id, file, plan).then(onDone)}
+        validate={() => scanChoiceError(scan)}
+        onUpload={(file) => documentsApi.reupload(doc.id, file, plan, scan).then(onDone)}
       />
     </>
   )

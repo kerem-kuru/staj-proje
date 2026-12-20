@@ -1,9 +1,11 @@
 from typing import Any
 
+from django.conf import settings
 from rest_framework import serializers
 
 from internship_forms.serializers import GoogleFormSubmissionSerializer
 from readers.ek16 import Ek16Data, low_confidence_threshold
+from readers.factory import EXTERNAL_SCAN_READERS, selectable_scan_readers
 from validation.models import ValidationReport
 
 from .models import Document
@@ -57,6 +59,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             "plan_weekdays",
             "engineer_department",
             "needs_engineer_department",
+            "scan_reader",
             "latest_report",
             "permissions",
             "created_at",
@@ -128,22 +131,41 @@ class DocumentDetailSerializer(DocumentSerializer):
 
 
 class DocumentUploadSerializer(serializers.ModelSerializer):
-    """Belge ile öğrencinin seçtiği staj planını birlikte alır."""
+    """Belge ile öğrencinin seçtiği staj planını ve tarama okuyucusunu birlikte alır.
+
+    `scan_reader` boşsa sistem varsayılanı (SCAN_READER) kullanılır; belgeye her durumda fiilen kullanılacak
+    okuyucu kaydedilir (ayar sonradan değişse de belge onay verilmeden dış servise gitmez). Belgeyi kurum
+    dışına gönderen okuyucu (Gemini) kullanılacaksa `external_consent` işaretlenmiş olmalıdır (KVKK açık rıza).
+    """
 
     plan_start = serializers.DateField()
     plan_end = serializers.DateField()
     plan_weekdays = serializers.ListField(
         child=serializers.IntegerField(min_value=0, max_value=6), allow_empty=False
     )
+    scan_reader = serializers.CharField(required=False, allow_blank=True, default="", max_length=20)
+    external_consent = serializers.BooleanField(required=False, default=False)
 
     class Meta:
         model = Document
-        fields = ["file", "plan_start", "plan_end", "plan_weekdays"]
+        fields = ["file", "plan_start", "plan_end", "plan_weekdays", "scan_reader", "external_consent"]
+
+    def validate_scan_reader(self, value: str) -> str:
+        if value and value not in {option["name"] for option in selectable_scan_readers()}:
+            raise serializers.ValidationError("Bu okuma yöntemi şu anda kullanılamıyor.")
+        return value
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         if attrs["plan_end"] < attrs["plan_start"]:
             raise serializers.ValidationError({"plan_end": ["Bitiş tarihi başlangıçtan önce olamaz."]})
         attrs["plan_weekdays"] = sorted(set(attrs["plan_weekdays"]))
+        attrs["scan_reader"] = attrs["scan_reader"] or settings.SCAN_READER
+        if attrs["scan_reader"] in EXTERNAL_SCAN_READERS and not attrs["external_consent"]:
+            raise serializers.ValidationError({"external_consent": [
+                "Belgenin Gemini ile okunması için Google'a gönderilmesine onay vermelisiniz."
+            ]})
+        if attrs["scan_reader"] not in EXTERNAL_SCAN_READERS:
+            attrs["external_consent"] = False  # onay yalnızca dış servis seçildiyse kaydedilir
         return attrs
 
 

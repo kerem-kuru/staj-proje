@@ -12,7 +12,8 @@ Tanıyıcı değiştirilebilir: PaddleOcrFormReader PaddleOCR (PP-OCR), OcrFormR
   5. Boş alan kontrolü  Mürekkep oranı eşiğin altındaki hücre boş sayılır (tanıyıcıya hiç verilmez;
                         model boş görüntüde uydurma metin üretebildiği için bu adım şarttır).
   6. Satır bölütleme    Yatay izdüşüm profili ile çok satırlı hücreler (adres) satırlara ayrılır.
-  7. Tanıma             Tüm satırlar tek seferde, toplu (batch) olarak tanıyıcıya verilir.
+  7. Tanıma             Tüm satırlar tek seferde, toplu (batch) olarak tanıyıcıya verilir. E-posta
+                        hücrelerinde '@' okunmadıysa kısıtlı kod çözme ile aranır (ctc.py).
   8. Son işlem          FieldPostprocessor alan türüne göre düzeltir (rakam karışıklıkları, tarih,
                         telefon, E/H, sözlük destekli Türkçe karakter geri kazanımı).
   9. İşaret/kaşe/imza   Onay kutucukları, kaşe-imza alanı ve onay kutularındaki mürekkep oranından
@@ -23,6 +24,7 @@ Sonuç diğer okuyucularla aynı `Ek16Data` yapısıdır; denetim kuralları de�
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+import cv2
 import numpy as np
 from django.conf import settings
 
@@ -45,6 +47,8 @@ STAMP_RATIO = 0.008  # üstü: kaşe/imza var
 APPROVAL_RATIO = 0.003  # üstü: onay kutusuna bir şey yazılmış/imzalanmış
 
 # Hücreden okunan değer -> confidence sözlüğünde hangi Ek16Data alanlarına yazılacağı
+# E-posta taşıyan hücreler: tanıyıcı bunlarda tam bir '@' arar (kısıtlı kod çözme, PaddleOCR)
+EMAIL_CELLS = frozenset({"company_email", "supervisor_email", "_contact"})
 CELL_TO_FIELDS = {"_contact": ("student_email", "student_phone"), "national_id": ("national_id", "nationality")}
 
 
@@ -95,7 +99,8 @@ class OcrFormReader(DocumentReader):
         crops = [self._crop_cell(aligned, template, cell, bbox) for cell, bbox in template.layout.field_cells.items()
                  if cell != "health_status"]
         flat = [image for crop in crops for image in crop.images]
-        recognitions = iter(self.recognizer.recognize(flat))
+        email_groups = [crop.cell if crop.cell in EMAIL_CELLS else None for crop in crops for _ in crop.images]
+        recognitions = iter(self.recognizer.recognize_fields(flat, email_groups))
 
         ocr_text: dict[str, str] = {}
         confidence: dict[str, float] = {}
@@ -137,7 +142,11 @@ class OcrFormReader(DocumentReader):
         return _CellCrop(cell, [crop_line(cell_gray, ink, line) for line in split_lines(ink)])
 
     def _ink(self, aligned: np.ndarray, template: FormTemplate, bbox: Any) -> float:
-        return ink_ratio(user_ink(aligned, template.ink_mask, template.to_pixels(bbox, inset=1.5)))
+        """Kaşe/imza ve onay kutularındaki mürekkep oranı. Hizalamadaki piksel altı kayma basılı
+        metnin kenarında 1 piksel genişliğinde şeritler bırakır; kalem izi en az 2-3 piksel kalınlığında
+        olduğu için 2x2 açma (opening) şeritleri siler, gerçek imza ve yazıyı korur."""
+        ink = user_ink(aligned, template.ink_mask, template.to_pixels(bbox, inset=1.5))
+        return ink_ratio(cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)))
 
     def _health_marks(self, aligned: np.ndarray, template: FormTemplate) -> str:
         """Sağlık yardım statüsü kutucuklarını PDF okuyucunun ürettiği metin biçimine çevirir ('2-☒')."""

@@ -103,3 +103,57 @@ def test_excel_report(admin_client, documents):
     assert sheet["H2"].value == 2
     assert "[Hata] required_fields mesajı" in sheet["N2"].value
     assert workbook["Özet"]["B1"].value == 1
+
+
+@pytest.fixture
+def form_records(documents):
+    """Ali'nin formu bekliyor; Ece'nin tamamlanan belgesi iki kez forma gönderildi."""
+    from django.utils import timezone
+
+    from internship_forms.models import GoogleFormDelivery, GoogleFormSubmission, SubmissionStatus
+
+    GoogleFormSubmission.objects.create(document=documents[0], form_url="https://forms.gle/a", form_title="Teslim")
+    sent = GoogleFormSubmission.objects.create(
+        document=documents[2], form_url="https://forms.gle/b", form_title="Teslim", status=SubmissionStatus.SENT,
+        attempts=2, sent_answers={"Öğrenci Numarası": "230201002"}, sent_at=timezone.now(),
+    )
+    for answers in ({"Öğrenci Numarası": "23020100"}, {"Öğrenci Numarası": "230201002", "Staj Yeri": "Örnek A.Ş."}):
+        GoogleFormDelivery.objects.create(
+            submission=sent, form_url=sent.form_url, form_title="Teslim", answers=answers, sent_at=timezone.now()
+        )
+    return sent
+
+
+@pytest.mark.django_db
+class TestGoogleFormReport:
+    def test_totals_in_stats(self, admin_client, form_records):
+        forms = admin_client.get(f"{URL}stats/").data["google_forms"]
+        assert forms["form_entered"] == 2 and forms["sent_documents"] == 1 and forms["deliveries"] == 2
+        assert forms["last_sent_at"] is not None
+
+    def test_list_shows_sent_data(self, admin_client, form_records):
+        rows = {row["student_number"]: row for row in admin_client.get(f"{URL}google-forms/").data}
+        assert set(rows) == {"230201001", "230201002"}
+        assert rows["230201001"]["deliveries"] == []
+        latest = rows["230201002"]["deliveries"][0]  # en yenisi önce
+        assert latest["answers"] == {"Öğrenci Numarası": "230201002", "Staj Yeri": "Örnek A.Ş."}
+        assert len(rows["230201002"]["deliveries"]) == 2
+
+    def test_list_follows_filters_and_is_admin_only(self, admin_client, student_client, form_records):
+        response = admin_client.get(f"{URL}google-forms/", {"department": "Bilgisayar Mühendisliği"})
+        assert [row["student_number"] for row in response.data] == ["230201001"]
+        assert student_client.get(f"{URL}google-forms/").status_code == status.HTTP_403_FORBIDDEN
+
+    def test_excel_has_form_sheet_and_summary(self, admin_client, form_records):
+        workbook = load_workbook(io.BytesIO(admin_client.get(f"{URL}report/").content))
+        sheet = workbook["Google Form"]
+        headers = [cell.value for cell in sheet[1]]
+        assert headers[:9] == ["#", "Öğrenci No", "Ad Soyad", "Bölüm", "Form", "Durum", "Gönderim sayısı",
+                               "Son gönderim", "Son mesaj"]
+        assert headers[9:] == ["Öğrenci Numarası", "Staj Yeri"]
+        rows = {row[1]: row for row in sheet.iter_rows(min_row=2, values_only=True)}
+        assert rows["230201002"][6] == 2 and rows["230201002"][10] == "Örnek A.Ş."
+        assert rows["230201001"][6] == 0 and rows["230201001"][7] in (None, "")
+        summary = {row[0]: row[1] for row in workbook["Özet"].iter_rows(values_only=True)}
+        assert summary["Forma gönderilmiş başvuru"] == 1
+        assert summary["Forma gönderilen yanıt (yeniden gönderimler dahil)"] == 2

@@ -14,6 +14,7 @@ from documents.exceptions import DocumentLocked
 from internship_forms.google_forms import GoogleFormError
 from internship_forms.serializers import GoogleFormUrlSerializer
 from internship_forms.services import FormSubmissionService
+from readers.factory import selectable_scan_readers
 from students.models import StudentProfile
 
 from .filters import DocumentFilter
@@ -28,7 +29,7 @@ from .serializers import (
     RejectSerializer,
 )
 from .services.document_service import DocumentService
-from .services.reporting import build_excel_report, build_statistics
+from .services.reporting import build_excel_report, build_statistics, form_submissions
 
 
 class DocumentViewSet(
@@ -38,8 +39,8 @@ class DocumentViewSet(
 ):
     """Öğrenci kendi belgelerini, admin tüm belgeleri görür. İş kuralları DocumentService'tedir."""
 
-    ADMIN_ACTIONS = {"partial_update", "complete", "reject", "google_form_submit", "stats", "report"}
-    STUDENT_ACTIONS = {"create", "reupload", "engineer_department"}
+    ADMIN_ACTIONS = {"partial_update", "complete", "reject", "google_form_submit", "stats", "report", "google_forms"}
+    STUDENT_ACTIONS = {"create", "reupload", "engineer_department", "scan_readers"}
 
     def get_permissions(self) -> list[BasePermission]:
         if self.action in self.ADMIN_ACTIONS:
@@ -88,6 +89,11 @@ class DocumentViewSet(
         serializer.is_valid(raise_exception=True)
         document = self._service().reupload(request.user, self.get_object(), **serializer.validated_data)
         return self._detail_response(document)
+
+    @action(detail=False, methods=["get"], url_path="scan-readers")
+    def scan_readers(self, request: Request) -> Response:
+        """Yükleme ekranında taranmış belge için sunulan okuma yöntemleri (Gemini, anahtar tanımlıysa)."""
+        return Response(selectable_scan_readers())
 
     @action(detail=True, methods=["post"], url_path="engineer-department")
     def engineer_department(self, request: Request, pk: str | None = None) -> Response:
@@ -147,6 +153,11 @@ class DocumentViewSet(
             StudentProfile.objects.order_by().values_list("department", flat=True).distinct()
         )
         return Response(data)
+
+    @action(detail=False, methods=["get"], url_path="google-forms")
+    def google_forms(self, request: Request) -> Response:
+        """Filtrelenmiş başvuruların Google Form kayıtları ve forma gönderilen yanıtlar."""
+        return Response(form_submissions(self.get_queryset()))
 
     @action(detail=False, methods=["get"])
     def report(self, request: Request) -> HttpResponse:

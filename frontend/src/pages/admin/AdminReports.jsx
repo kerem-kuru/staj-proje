@@ -4,6 +4,7 @@ import { getErrorMessage } from '../../api/errors'
 import { DocumentFilters } from '../../components/DocumentFilters'
 import { EMPTY_FILTERS, filterParams } from '../../components/filterParams'
 import { ErrorMessage } from '../../components/ErrorMessage'
+import { FormSubmissionList } from '../../components/FormSubmissionList'
 
 // Tek serili yatay çubuk: değer metni tabloda yazılı, çubuk yalnızca büyüklüğü gösterir.
 function CountTable({ title, rows, labelHeader, valueHeader = 'Adet' }) {
@@ -52,13 +53,15 @@ function Tile({ label, value, hint }) {
 export function AdminReports() {
   const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [stats, setStats] = useState(null)
+  const [forms, setForms] = useState([])
   const [error, setError] = useState('')
 
   useEffect(() => {
-    documentsApi
-      .stats(filterParams(filters))
-      .then((data) => {
+    const params = filterParams(filters)
+    Promise.all([documentsApi.stats(params), documentsApi.googleForms(params)])
+      .then(([data, formRows]) => {
         setStats(data)
+        setForms(formRows)
         setError('')
       })
       .catch((err) => setError(getErrorMessage(err)))
@@ -75,6 +78,7 @@ export function AdminReports() {
 
   const count = (status) => stats?.by_status.find((s) => s.status === status)?.count ?? 0
   const confidence = stats?.ocr.average_confidence
+  const sent = stats?.google_forms
 
   return (
     <>
@@ -98,6 +102,11 @@ export function AdminReports() {
               label="Taramadan okunan"
               value={stats.ocr.documents}
               hint={confidence != null ? `ortalama güven %${Math.round(confidence * 100)}` : undefined}
+            />
+            <Tile
+              label="Google Form'a gönderilen"
+              value={sent.sent_documents}
+              hint={`${sent.form_entered} formdan; toplam ${sent.deliveries} gönderim`}
             />
           </div>
           <div className="grid-2">
@@ -133,6 +142,7 @@ export function AdminReports() {
               rows={stats.form_submissions.map((f) => ({ key: f.status, label: f.label, value: f.count }))}
             />
           </div>
+          <FormSubmissionList rows={forms} />
           <p className="muted">
             Toplam {stats.totals.errors} hata ve {stats.totals.warnings} uyarı.
             {stats.ocr.fields > 0 &&

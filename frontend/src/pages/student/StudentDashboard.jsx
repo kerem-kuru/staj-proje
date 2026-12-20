@@ -7,12 +7,15 @@ import { ErrorMessage } from '../../components/ErrorMessage'
 import { FileUploadForm } from '../../components/FileUploadForm'
 import { EMPTY_PLAN } from '../../components/internshipPlan'
 import { InternshipPlanFields } from '../../components/InternshipPlanFields'
+import { EMPTY_SCAN_CHOICE, scanChoiceError } from '../../components/scanChoice'
+import { ScanReaderChoice } from '../../components/ScanReaderChoice'
 import { usePolling } from '../../components/usePolling'
 
 export function StudentDashboard() {
   const navigate = useNavigate()
   const [documents, setDocuments] = useState([])
   const [plan, setPlan] = useState(EMPTY_PLAN)
+  const [scan, setScan] = useState(EMPTY_SCAN_CHOICE)
   const [error, setError] = useState('')
 
   const load = useCallback(() => {
@@ -26,7 +29,7 @@ export function StudentDashboard() {
   usePolling(load, documents.some((doc) => doc.is_processing))
 
   async function handleUpload(file) {
-    const document = await documentsApi.upload(file, plan)
+    const document = await documentsApi.upload(file, plan, scan)
     navigate(`/ogrenci/belgeler/${document.id}`)
   }
 
@@ -37,11 +40,12 @@ export function StudentDashboard() {
         <h2>Ek-16 yükle</h2>
         <p className="muted">
           Staj yapacağınız günleri seçip Ek-16 belgenizi yükleyin (Word, PDF, JPEG veya PNG). Bilgisayarda doldurulmuş
-          formlar doğrudan, el yazısıyla doldurulup taranmış ya da fotoğraflanmış formlar metin tanıma (PaddleOCR) ile okunur.
-          Sistem belgeyi arka planda denetleyip eksikleri raporlar.
+          formlar doğrudan, el yazısıyla doldurulup taranmış ya da fotoğraflanmış formlar metin tanıma ile okunur (PaddleOCR;
+          sunulduysa isteğe bağlı Gemini). Sistem belgeyi arka planda denetleyip eksikleri raporlar.
         </p>
         <InternshipPlanFields plan={plan} onChange={setPlan} />
-        <FileUploadForm onUpload={handleUpload} />
+        <ScanReaderChoice choice={scan} onChange={setScan} />
+        <FileUploadForm onUpload={handleUpload} validate={() => scanChoiceError(scan)} />
       </section>
       <section className="card">
         <h2>Yüklenen belgeler</h2>

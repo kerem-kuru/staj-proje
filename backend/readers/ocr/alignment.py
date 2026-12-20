@@ -11,6 +11,13 @@ Algoritma (özellik tabanlı görüntü çakıştırma):
      eğik çekilmiş, döndürülmüş ya da farklı ölçekte taranmış sayfa şablonla üst üste oturur.
   5. Hizalanan sayfa ile şablonun basılı kısımları karşılaştırılır (benzerlik puanı); puan
      düşükse yüklenen görüntü Ek-16 sayılmaz.
+  6. Puan iyi ama kusursuz değilse (ORB eşleşmeleri sayfanın bir bölgesinde toplanınca uzak köşeler
+     birkaç piksel kayar) ECC (Enhanced Correlation Coefficient) ile ince hizalama yapılır: şablon ile
+     sayfa arasındaki korelasyonu en büyütecek homografi yinelemeli olarak bulunur. İyileştirme ancak
+     puanı artırırsa kullanılır.
+  7. İnce hizalamadan sonra da puan yeterince yüksek değilse hücreler güvenle kırpılamaz: kayan şablon
+     çizgileri ve etiketleri "öğrencinin yazısı" sanılır (ör. onay kutusu dolu görünür). Bu durumda
+     belge tahmin yürütülerek okunmaz, net bir fotoğraf istenir.
 """
 from dataclasses import dataclass
 
@@ -25,6 +32,10 @@ NOT_ALIGNED_MESSAGE = (
     "Görüntü Ek-16 formuyla eşleştirilemedi. Formun tamamının, düz ve net biçimde tarandığından "
     "veya fotoğraflandığından emin olun. Sistem yalnızca Ek-16 işler."
 )
+POOR_ALIGNMENT_MESSAGE = (
+    "Görüntü Ek-16 olarak tanındı ama form alanları güvenilir biçimde hizalanamadı. Sayfayı düz bir "
+    "zeminde, tam karşıdan, gölgesiz ve net çekip yeniden yükleyin."
+)
 
 
 @dataclass(frozen=True)
@@ -37,7 +48,9 @@ class AlignmentResult:
 class FormAligner:
     MIN_GOOD_MATCHES = 30
     MIN_INLIERS = 25
-    MIN_SIMILARITY = 0.45
+    MIN_SIMILARITY = 0.45  # altı: görüntü Ek-16 değil
+    REFINE_BELOW = 0.95  # altı: ECC ile ince hizalama denenir
+    MIN_ALIGNED_SIMILARITY = 0.90  # ince hizalamadan sonra da altıysa hücreler güvenilir kırpılamaz
     RATIO = 0.75
     FEATURES = 8000
 
@@ -71,9 +84,45 @@ class FormAligner:
 
         aligned = cv2.warpPerspective(resized, homography, (width, height), flags=cv2.INTER_LINEAR, borderValue=255)
         similarity = _printed_similarity(aligned, template)
+        if similarity < self.REFINE_BELOW:
+            refined = self._refine(resized, homography, aligned, template)
+            if refined is not None:
+                refined_similarity = _printed_similarity(refined, template)
+                if refined_similarity > similarity:
+                    aligned, similarity = refined, refined_similarity
         if similarity < self.MIN_SIMILARITY:
             raise ReaderError(NOT_ALIGNED_MESSAGE)
+        if similarity < self.MIN_ALIGNED_SIMILARITY:
+            raise ReaderError(POOR_ALIGNMENT_MESSAGE)
         return AlignmentResult(aligned, inliers, similarity)
+
+    @staticmethod
+    def _refine(resized: np.ndarray, homography: np.ndarray, aligned: np.ndarray, template: FormTemplate,
+                scale: float = 0.5) -> np.ndarray | None:
+        """ECC ile ince hizalama, kabadan inceye iki adımda: önce yarım çözünürlükte (büyük kaymayı hızlı
+        yakalar), sonra o sonuçtan başlayarak tam çözünürlükte (piksel altı düzeltme; yarım çözünürlük
+        tek başına basılı harflerin kenarında şerit bırakıyordu). Bulunan düzeltme ilk homografiyle
+        birleştirilip özgün görüntüye tek seferde uygulanır (iki kez örnekleme bulanıklığı olmasın)."""
+
+        def ecc(reference: np.ndarray, image: np.ndarray, warp: np.ndarray, iterations: int) -> np.ndarray:
+            blur = lambda x: cv2.GaussianBlur(x, (0, 0), 1.0).astype(np.float32)  # noqa: E731
+            criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, iterations, 1e-6)
+            _, found = cv2.findTransformECC(blur(reference), blur(image), warp.astype(np.float32),
+                                            cv2.MOTION_HOMOGRAPHY, criteria, None, 3)
+            return found.astype(np.float64)
+
+        def shrink(image: np.ndarray) -> np.ndarray:
+            return cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
+        to_small = np.diag([scale, scale, 1.0])
+        try:
+            coarse = ecc(shrink(template.gray), shrink(aligned), np.eye(3), 60)
+            correction = ecc(template.gray, aligned, np.linalg.inv(to_small) @ coarse @ to_small, 25)
+        except cv2.error:  # yakınsamadı
+            return None
+        width, height = template.size  # correction: şablon -> hizalanmış sayfa koordinatı
+        return cv2.warpPerspective(resized, np.linalg.inv(correction) @ homography, (width, height),
+                                   flags=cv2.INTER_LINEAR, borderValue=255)
 
 
 def _is_plausible(homography: np.ndarray) -> bool:

@@ -22,6 +22,7 @@ from readers.ek16 import Ek16Data
 
 from ..context import ValidationContext
 from ..types import Severity, ValidationIssue
+from .ocr_tolerance import accepted_as_misread
 
 
 class BaseValidator(ABC):
@@ -53,6 +54,8 @@ class FieldFormatValidator(BaseValidator):
             return []
         if self.is_valid_value(str(value)):
             return []
+        if accepted_as_misread(data, context, self._field_name):
+            return []  # kayda benzediği için okuma hatası sayıldı (StudentIdentityValidator uyarı verir)
         label = Ek16Data.label_for(self._field_name)
         return [self._issue(self._field_name, self.error_message(label), self._severity)]
 

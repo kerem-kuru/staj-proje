@@ -147,7 +147,7 @@ def test_schema_covers_every_form_field():
 
 
 def test_scan_reader_selection(settings):
-    settings.SCAN_READER = "gemini"
+    settings.SCAN_READER, settings.SCAN_FALLBACK_READER = "gemini", "none"
     assert isinstance(get_scan_reader(), GeminiFormReader)
     settings.SCAN_READER = "none"
     assert get_scan_reader() is None

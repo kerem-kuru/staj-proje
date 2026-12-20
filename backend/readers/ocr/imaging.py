@@ -171,9 +171,23 @@ def _remove_ruling_lines(ink: np.ndarray) -> np.ndarray:
     return cv2.subtract(ink, cv2.bitwise_or(horizontal, vertical))
 
 
-def _remove_specks(ink: np.ndarray, min_area: int = 6) -> np.ndarray:
-    """Bağlı bileşen analizi: birkaç piksellik toz/gürültü lekelerini atar (i ve ğ noktaları kalır)."""
+def _remove_specks(ink: np.ndarray, min_area: int = 6, min_dot_area: int = 2, reach: int = 4) -> np.ndarray:
+    """Bağlı bileşen analizi: birkaç piksellik toz/gürültü lekelerini atar.
+
+    Küçük yazıda nokta, virgül ve 'i' noktası da birkaç piksellik bir lekedir; bunlar silinirse
+    'ornek.com.tr' -> 'ornekcomtr', 'Bilişim' -> 'Bılışım' okunur. Bu yüzden küçük bir leke, yazının
+    (büyük bir bileşenin) `reach` piksel yakınındaysa korunur; yalnızca yazıdan uzakta tek başına duran
+    tozlar ve tek piksellik gürültü atılır. Boş hücrede büyük bileşen olmadığı için boş alan tespiti etkilenmez.
+    """
     _, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
-    keep = stats[:, cv2.CC_STAT_AREA] >= min_area
+    areas = stats[:, cv2.CC_STAT_AREA]
+    keep = areas >= min_area
     keep[0] = False  # 0 = arka plan
+    small = (areas >= min_dot_area) & ~keep
+    small[0] = False
+    if small.any() and keep.any():
+        size = 2 * reach + 1
+        near_text = cv2.dilate(keep[labels].astype(np.uint8), np.ones((size, size), np.uint8)) > 0
+        touching = np.unique(labels[near_text & small[labels]])
+        keep[touching] = True
     return np.where(keep[labels], 255, 0).astype(np.uint8)

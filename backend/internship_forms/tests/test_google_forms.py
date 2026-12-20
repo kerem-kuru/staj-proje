@@ -222,3 +222,38 @@ class TestApi:
 
         assert response.data["google_form"]["status"] == SubmissionStatus.SENT
         assert GoogleFormSubmission.objects.get().attempts == 1
+
+
+@pytest.mark.django_db
+class TestDeliveryHistory:
+    def test_each_successful_send_is_kept(self, completed_document):
+        from internship_forms.models import GoogleFormDelivery
+
+        service = FormSubmissionService(GoogleFormsGateway(FakeClient(form_html(FULL_FORM))))
+        submission = service.submit(service.attach(completed_document, VIEW_URL))
+        service.submit(submission)  # yönetici yeniden gönderdi
+
+        deliveries = list(GoogleFormDelivery.objects.all())
+        assert len(deliveries) == 2
+        assert deliveries[0].answers["Staj Yeri Adı"] == "Örnek Yazılım A.Ş."
+        assert deliveries[0].form_title == "Staj Evrakı Teslim Formu"
+
+    def test_history_survives_a_new_form_address(self, completed_document):
+        """Öğrenci adresi değiştirince güncel kayıt sıfırlanır, forma ulaşmış yanıt silinmez."""
+        from internship_forms.models import GoogleFormDelivery
+
+        service = FormSubmissionService(GoogleFormsGateway(FakeClient(form_html(FULL_FORM))))
+        service.submit(service.attach(completed_document, VIEW_URL))
+        submission = service.attach(completed_document, VIEW_URL)
+
+        assert submission.sent_answers == {} and submission.status == SubmissionStatus.WAITING
+        assert GoogleFormDelivery.objects.count() == 1
+
+    def test_failed_send_is_not_a_delivery(self, completed_document):
+        from internship_forms.models import GoogleFormDelivery
+
+        service = FormSubmissionService(GoogleFormsGateway(FakeClient(form_html(FULL_FORM))))
+        submission = service.attach(completed_document, VIEW_URL)
+        service._gateway = GoogleFormsGateway(FakeClient(status_code=404))
+        service.submit(submission)
+        assert not GoogleFormDelivery.objects.exists()

@@ -5,27 +5,15 @@ from typing import Any
 from django.conf import settings
 
 from readers.ek16 import Ek16Data
-from readers.ocr.postprocess import fold, levenshtein
+from readers.ocr.postprocess import levenshtein
 from readers.parsing import is_turkish_nationality, normalize_tr
 
 from ..context import ValidationContext
 from ..types import Severity, ValidationIssue
 from .base import BaseValidator
+from .ocr_tolerance import OCR_TOLERANT_FIELDS, record_similarity, similarity
 
-__all__ = ["StudentIdentityValidator", "levenshtein", "normalize_tr", "similarity"]
-
-# OCR ile okunan belgede harf hatalarına tolerans gösterilen serbest metin alanları.
-# Kimlik no, öğrenci no, tarih ve telefon gibi alanlar her zaman birebir karşılaştırılır.
-OCR_TOLERANT_FIELDS = frozenset({"student_full_name", "home_address", "student_email"})
-
-
-def similarity(a: str, b: str) -> float:
-    """1 - uzaklık / uzun metnin uzunluğu (aksan ve büyük/küçük harf yok sayılır)."""
-    a, b = re.sub(r"[\W_]+", "", fold(a)), re.sub(r"[\W_]+", "", fold(b))
-    if not a and not b:
-        return 1.0
-    return 1 - levenshtein(a, b) / max(len(a), len(b))
-
+__all__ = ["OCR_TOLERANT_FIELDS", "StudentIdentityValidator", "levenshtein", "normalize_tr", "similarity"]
 
 def _exact(value: Any) -> str:
     return str(value).strip()
@@ -85,8 +73,8 @@ class StudentIdentityValidator(BaseValidator):
             if normalize(document_value) == normalize(record_value):
                 continue
             label = Ek16Data.label_for(field_name)
-            if data.is_ocr and field_name in OCR_TOLERANT_FIELDS:
-                score = similarity(str(document_value), str(record_value))
+            score = record_similarity(data, context, field_name)
+            if score is not None:
                 if score >= threshold:
                     issues.append(
                         self._issue(

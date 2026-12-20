@@ -85,6 +85,9 @@ class Ek16Data:
     confidence: dict[str, float] = field(default_factory=dict, metadata={"label": "OCR güveni", "kind": "meta"})
     # OCR'ın (PaddleOCR / TrOCR) düzeltme öncesi ham çıktısı (form hücresi -> metin); yönetici incelemesi için saklanır.
     ocr_text: dict[str, str] = field(default_factory=dict, metadata={"label": "OCR ham çıktısı", "kind": "meta"})
+    # Seçilen okuyucu geçici olarak kullanılamadığı için yedeğiyle okunduysa: seçilen okuyucu ve nedeni
+    fallback_from: str | None = field(default=None, metadata={"label": "Yerine geçilen okuyucu", "kind": "meta"})
+    fallback_reason: str | None = field(default=None, metadata={"label": "Yedeğe geçme nedeni", "kind": "meta"})
 
     @property
     def is_ocr(self) -> bool:

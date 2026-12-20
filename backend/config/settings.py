@@ -141,6 +141,9 @@ DOCUMENT_READER = os.getenv("DOCUMENT_READER", "auto")
 # Taranmış PDF, fotoğraf ve Word içindeki taramaları okuyan yöntem:
 # paddleocr (varsayılan, yerelde çalışır) | gemini (belge Google'a gönderilir) | trocr | none (tarama okunmaz)
 SCAN_READER = os.getenv("SCAN_READER", "paddleocr")
+# Öğrenci Gemini'yi seçtiğinde Gemini geçici olarak kullanılamazsa (kota, yoğunluk, zaman aşımı) belge bu
+# okuyucuyla okunur ve raporda uyarı gösterilir. none: yedek yok, belge Hatalı/Eksik olur.
+SCAN_FALLBACK_READER = os.getenv("SCAN_FALLBACK_READER", "paddleocr")
 
 # PaddleOCR (PP-OCR) tanıma modeli; ONNX Runtime ile çalışır (RapidOCR). Yalnızca SCAN_READER=paddleocr iken.
 PADDLEOCR = {

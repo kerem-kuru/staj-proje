@@ -14,6 +14,7 @@ Model tek satır okur; sayfadaki satırları bulmak okuyucunun görevidir.
 """
 import logging
 import math
+import re
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
@@ -23,6 +24,7 @@ from typing import Any
 from PIL import Image
 
 from ..base import ReaderError
+from .ctc import ctc_decode, force_character
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +41,12 @@ class TextRecognizer(ABC):
     @abstractmethod
     def recognize(self, lines: Sequence[Image.Image]) -> list[Recognition]:
         """Her satır görüntüsü için tanınan metni döndürür (aynı sırayla)."""
+
+    def recognize_fields(self, lines: Sequence[Image.Image], email_groups: Sequence[str | None]) -> list[Recognition]:
+        """Alan bilgisiyle tanıma. `email_groups[i]`, i. satır bir e-posta hücresine aitse hücrenin adıdır
+        (aynı hücrenin satırları aynı adı taşır), değilse None. Varsayılan: alan bilgisi kullanılmaz;
+        kısıtlı kod çözme yapabilen tanıyıcılar (PaddleOCR) bunu geçersiz kılar."""
+        return self.recognize(lines)
 
 
 class StaticRecognizer(TextRecognizer):
@@ -149,6 +157,14 @@ class TrOcrRecognizer(TextRecognizer):
         return confidences
 
 
+# '@'ın önünde ve arkasında adres karakteri olmalı ('@ogrenci...' ya da 'ali@' e-posta olamaz)
+_EMAIL_AT = re.compile(r"[\w.\-]@\w")
+
+
+def _email_like(text: str) -> bool:
+    return bool(_EMAIL_AT.search(text))
+
+
 class PaddleOcrRecognizer(TextRecognizer):
     """PaddleOCR'ın PP-OCR tanıma (rec) modeli; ONNX Runtime ile RapidOCR üzerinden çalışır.
 
@@ -163,6 +179,10 @@ class PaddleOcrRecognizer(TextRecognizer):
     """
 
     name = "paddleocr"
+    # E-posta satırında '@' zorlamanın kabul edilen en büyük olasılık kaybı (bkz. ctc.force_character).
+    # 10 el yazısı tarama ölçümünde '@' doğru yere konan satırlarda kayıp 1,3-4,6, yanlış yere konanlarda
+    # 4,9 ve üstü çıktı; sınır aradadır. Daha büyük kayıpta '@' zorlanmaz, biçim hatası raporlanır.
+    AT_SIGN_MAX_COST = 4.7
 
     def __init__(self, model_type: str = "small", version: str = "PP-OCRv6", lang: str = "tr", batch_size: int = 8) -> None:
         self._model_type = model_type
@@ -202,20 +222,71 @@ class PaddleOcrRecognizer(TextRecognizer):
             raise ReaderError("OCR modeli yüklenemedi; model dosyalarına ulaşılamıyor.") from exc
 
     def recognize(self, lines: Sequence[Image.Image]) -> list[Recognition]:
+        return [self._decode(table) for table in self._probabilities(lines)]
+
+    def recognize_fields(self, lines: Sequence[Image.Image], email_groups: Sequence[str | None]) -> list[Recognition]:
+        """E-posta hücresinde hiçbir satırda '@' okunmadıysa kısıtlı kod çözme ile '@' aranır; hücrenin
+        satırlarından en düşük kayıplı olanına konur (hücrede tek '@' olmalı). Olasılıklar normal tanımayla
+        aynı geçişten gelir: satırın '@' dışındaki karakterleri değişmez, model ikinci kez çalışmaz."""
+        tables = self._probabilities(lines)
+        results = [self._decode(table) for table in tables]
+        groups: dict[str, list[int]] = {}
+        for index, group in enumerate(email_groups):
+            if group is not None:
+                groups.setdefault(group, []).append(index)
+        for indices in groups.values():
+            if any("@" in results[i].text for i in indices):
+                continue
+            best: tuple[float, int, str] | None = None
+            for i in indices:
+                forced = force_character(tables[i], self._characters(), "@", self.AT_SIGN_MAX_COST, _email_like)
+                if forced is not None and (best is None or forced[1] < best[0]):
+                    best = (forced[1], i, forced[0])
+            if best is not None:
+                cost, i, text = best
+                logger.info("E-posta satırında '@' kısıtlı kod çözmeyle bulundu (kayıp %.2f): %r -> %r",
+                            cost, results[i].text, text.strip())
+                results[i] = Recognition(text.strip(), results[i].confidence)
+        return results
+
+    def _characters(self) -> list[str]:
+        return self._rec.postprocess_op.character
+
+    def _decode(self, table: Any) -> Recognition:
+        """Açgözlü CTC kod çözme; güven, seçilen karakterlerin olasılık ortalaması (RapidOCR ile aynı)."""
+        import numpy as np
+
+        path = table.argmax(axis=1)
+        keep = (path != 0) & np.r_[True, path[1:] != path[:-1]]
+        confidence = float(table.max(axis=1)[keep].mean()) if keep.any() else 0.0
+        return Recognition(ctc_decode(path, self._characters()).strip(), round(confidence, 4))
+
+    def _probabilities(self, lines: Sequence[Image.Image]) -> list[Any]:
+        """Her satırın T x V karakter olasılık tablosu (dolgu dilimleri atılmadan).
+
+        RapidOCR'ın toplu tanıması ile aynı yapılır: satırlar en/boy oranına göre sıralanır, `batch_size`lık
+        gruplar hâlinde gruptaki en geniş satırın oranına göre ölçeklenip doldurulur ve ONNX oturumuna verilir.
+        RapidOCR'ın kendi çağrısı yalnızca dilim başına en olası karakteri (argmax) döndürdüğü için oturum
+        doğrudan çağrılır; kısıtlı kod çözme bütün olasılıklara ihtiyaç duyar.
+        """
         if not lines:
             return []
         import cv2
         import numpy as np
-        from rapidocr.ch_ppocr_rec.typings import TextRecInput
 
         images = [cv2.cvtColor(np.asarray(line.convert("L")), cv2.COLOR_GRAY2BGR) for line in lines]
+        tables: list[Any] = [None] * len(images)
         with self._lock:
             self._load()
-            output = self._rec(TextRecInput(img=images))
-        return [
-            Recognition((text or "").strip(), round(float(score), 4))
-            for text, score in zip(output.txts, output.scores, strict=True)
-        ]
+            _, height, width = self._rec.rec_image_shape[:3]
+            order = np.argsort([image.shape[1] / image.shape[0] for image in images])
+            for begin in range(0, len(order), self._batch_size):
+                group = order[begin : begin + self._batch_size]
+                ratio = max([width / height] + [images[i].shape[1] / images[i].shape[0] for i in group])
+                batch = np.stack([self._rec.resize_norm_img(images[i], ratio) for i in group]).astype(np.float32)
+                for i, table in zip(group, self._rec.session(batch), strict=True):
+                    tables[i] = table
+        return tables
 
 
 _shared_lock = threading.Lock()

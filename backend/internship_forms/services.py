@@ -18,6 +18,7 @@ from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from .columns import FORM_COLUMNS, FormColumn, match_column
@@ -30,7 +31,7 @@ from .google_forms import (
     load_form,
     submit,
 )
-from .models import GoogleFormSubmission, SubmissionStatus
+from .models import GoogleFormDelivery, GoogleFormSubmission, SubmissionStatus
 
 if TYPE_CHECKING:
     from documents.models import Document
@@ -159,5 +160,14 @@ class FormSubmissionService:
                 for question, value in answers
             }
             submission.sent_at = timezone.now()
-        submission.save()
+        with transaction.atomic():
+            submission.save()
+            if submission.status == SubmissionStatus.SENT:
+                GoogleFormDelivery.objects.create(
+                    submission=submission,
+                    form_url=submission.form_url,
+                    form_title=submission.form_title,
+                    answers=submission.sent_answers,
+                    sent_at=submission.sent_at,
+                )
         return submission
