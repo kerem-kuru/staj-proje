@@ -10,7 +10,12 @@ python-docx==1.2.0
 openpyxl==3.1.5
 lxml==6.2.1
 
-# OCR (TrOCR). torch CPU sürümü için:
+# OCR (PaddleOCR, varsayılan tarama okuyucusu). PaddlePaddle Python 3.14'ü desteklemediği için PaddleOCR'ın
+# PP-OCR modelleri ONNX Runtime ile RapidOCR üzerinden çalıştırılır. PP-OCRv6 small modeli pakete gömülüdür.
+rapidocr==3.10.1
+onnxruntime==1.31.1
+
+# OCR (TrOCR, isteğe bağlı: SCAN_READER=trocr). torch CPU sürümü için:
 #   pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu
 # (NVIDIA GPU için pytorch.org'daki CUDA sürümü kurulabilir; OCR_DEVICE=auto GPU'yu kendisi seçer.)
 # Windows Akıllı Uygulama Denetimi çok yeni çıkmış sürümlerin DLL'lerini engelleyebiliyor

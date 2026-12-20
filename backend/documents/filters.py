@@ -4,7 +4,7 @@ Liste, istatistik ve Excel raporu aynı filtreyi kullanır; böylece yöneticini
 gördüğü liste ile indirdiği rapor her zaman aynı belgeleri kapsar.
 
 Parametreler: status, exclude_status, q (öğrenci no/ad/soyad/dosya adı), department,
-read_method (pdf/docx/gemini/trocr), uploaded_from/uploaded_to (YYYY-AA-GG), start_from/start_to
+read_method (pdf/docx/paddleocr/gemini/trocr), uploaded_from/uploaded_to (YYYY-AA-GG), start_from/start_to
 (öğrencinin seçtiği staj başlangıcı), form_status (Google Form gönderim durumu), ordering.
 """
 from datetime import date
@@ -24,7 +24,7 @@ ORDERINGS = {
     "ogrenci": "student__student_number",
     "staj": "plan_start",
 }
-READ_METHODS = {"pdf", "docx", "gemini", "trocr", "mock"}
+READ_METHODS = {"pdf", "docx", "paddleocr", "gemini", "trocr", "mock"}
 
 
 class DocumentFilter:

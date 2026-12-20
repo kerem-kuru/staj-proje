@@ -5,7 +5,7 @@
   DOC  -> DocxFormReader açıklayıcı hata verir (eski ikili biçim)
   JPEG / PNG -> tarama okuyucusu
 
-Tarama okuyucusu SCAN_READER ayarıyla seçilir: gemini (varsayılan) | trocr (şu an devre dışı) | none.
+Tarama okuyucusu SCAN_READER ayarıyla seçilir: paddleocr (varsayılan) | gemini | trocr | none.
 Her alt okuyucu aynı `DocumentReader` arayüzünü uygular; bu sınıf yalnızca yönlendirme yapar.
 """
 from pathlib import Path
@@ -34,7 +34,7 @@ class AutoDocumentReader(DocumentReader):
     ) -> None:
         self._pdf = pdf or PdfFormReader()
         self._word = word or DocxFormReader()
-        self._scan_reader = scan  # read_bytes + read_image_bytes sağlayan okuyucu (Gemini / TrOCR)
+        self._scan_reader = scan  # read_bytes + read_image_bytes sağlayan okuyucu (PaddleOCR / Gemini / TrOCR)
 
     @property
     def _scan(self) -> Any:

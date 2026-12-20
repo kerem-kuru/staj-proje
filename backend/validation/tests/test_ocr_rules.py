@@ -49,6 +49,14 @@ class TestConfidence:
         assert issues[0].field == "company_name" and issues[0].severity is Severity.WARNING
         assert "%42" in issues[0].message
 
+    def test_threshold_depends_on_read_method(self, valid_data, context):
+        """PaddleOCR'ın puanları yüksek çıktığı için eşiği ayrıdır: 0,80 PaddleOCR'da uyarı, TrOCR'da değil."""
+        confidence = {"company_name": 0.80, "work_days": 0.97}
+        paddle = OcrConfidenceValidator().validate(replace(valid_data, read_method="paddleocr", confidence=confidence), context)
+        trocr = OcrConfidenceValidator().validate(replace(valid_data, read_method="trocr", confidence=confidence), context)
+        assert [i.field for i in paddle] == ["company_name"]
+        assert trocr == []
+
     def test_not_applied_to_text_layer_documents(self, valid_data, context):
         data = replace(valid_data, read_method="pdf", confidence={"company_name": 0.1})
         assert OcrConfidenceValidator().validate(data, context) == []

@@ -160,19 +160,3 @@ def test_scan_reading_can_be_turned_off(settings):
     settings.SCAN_READER = "none"
     with pytest.raises(ReaderError, match="kapalı"):
         AutoDocumentReader().read_bytes(b"...", doc("foto.png"))
-
-
-def test_trocr_is_not_used_by_default(monkeypatch):
-    """TrOCR devre dışı: varsayılan ayarla taranmış belge Gemini'ye gider, TrOCR okuyucusu hiç kurulmaz."""
-    from django.conf import settings as django_settings
-
-    from readers import factory
-
-    def trocr_must_not_run():
-        raise AssertionError("TrOCR çağrılmamalıydı")
-
-    monkeypatch.setitem(factory.SCAN_READERS, "trocr", trocr_must_not_run)
-    monkeypatch.delenv("SCAN_READER", raising=False)
-    assert django_settings.SCAN_READER == "gemini"
-    with pytest.raises(ReaderError, match="GEMINI_API_KEY"):  # testlerde anahtar boş (conftest)
-        AutoDocumentReader().read_bytes(b"...", doc("foto.png"))

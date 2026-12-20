@@ -1,6 +1,6 @@
 from django.conf import settings
 
-from readers.ek16 import Ek16Data
+from readers.ek16 import Ek16Data, low_confidence_threshold
 
 from ..context import ValidationContext
 from ..types import Severity, ValidationIssue
@@ -8,7 +8,7 @@ from .base import BaseValidator
 
 
 class OcrConfidenceValidator(BaseValidator):
-    """El yazısından (TrOCR) okunan alanlardan modelin emin olmadıklarını raporlar.
+    """El yazısından (PaddleOCR / TrOCR) okunan alanlardan modelin emin olmadıklarını raporlar.
 
     Güven puanı, modelin her harf parçası için verdiği olasılıkların geometrik ortalamasıdır.
     Eşiğin altındaki alanlar onayı engellemez (uyarıdır); ancak öğrenci ve yönetici okunan
@@ -21,7 +21,7 @@ class OcrConfidenceValidator(BaseValidator):
     def validate(self, data: Ek16Data, context: ValidationContext) -> list[ValidationIssue]:
         if not data.is_ocr:
             return []
-        threshold = settings.OCR["LOW_CONFIDENCE"]
+        threshold = low_confidence_threshold(data.read_method)
         issues: list[ValidationIssue] = []
         for field_name, score in data.confidence.items():
             if score >= threshold:

@@ -1,7 +1,7 @@
 """Belge okuyucu soyutlaması.
 
 Sistemin geri kalanı yalnızca `DocumentReader.read()` ile konuşur; belgenin metin katmanlı
-PDF'ten mi, Word tablosundan mı, yoksa TrOCR ile el yazısından mı okunduğunu bilmez.
+PDF'ten mi, Word tablosundan mı, yoksa OCR ile el yazısından mı okunduğunu bilmez.
 Yeni bir okuma yöntemi eklemek = yeni bir alt sınıf + factory kaydı.
 """
 from abc import ABC, abstractmethod

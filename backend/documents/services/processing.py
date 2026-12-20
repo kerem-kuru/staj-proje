@@ -2,7 +2,7 @@
 
 `InlineDispatcher` işi isteğin içinde hemen çalıştırır (testler, hata ayıklama).
 `BackgroundDispatcher` işi veritabanı işlemi tamamlandıktan sonra tek iş parçacıklı bir
-kuyruğa (ThreadPoolExecutor) koyar; istek beklemeden döner. Tek işçi kullanılır çünkü TrOCR
+kuyruğa (ThreadPoolExecutor) koyar; istek beklemeden döner. Tek işçi kullanılır çünkü OCR
 modeli bellekte tek kopyadır ve aynı anda birden fazla belgeyi işlemek makineyi kilitler.
 
 Servisler hangi sınıfla çalıştığını bilmez; yalnızca `dispatch()` çağırır (çok biçimlilik).

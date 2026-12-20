@@ -113,7 +113,11 @@ export function AdminDocumentDetail() {
 
       <section className="card">
         <h2>Belgeden okunan bilgiler</h2>
-        <ExtractedDataTable fields={doc.extracted_fields} ocrText={doc.extracted_data?.ocr_text} />
+        <ExtractedDataTable
+          fields={doc.extracted_fields}
+          ocrText={doc.extracted_data?.ocr_text}
+          threshold={doc.confidence_threshold}
+        />
       </section>
 
       <section className="card">

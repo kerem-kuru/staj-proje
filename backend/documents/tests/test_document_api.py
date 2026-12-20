@@ -215,6 +215,7 @@ class TestWithRealPdfReader:
             "confidence": None,  # metin katmanından okundu; OCR güveni yok
         }
         assert response.data["read_method"] == "pdf"
+        assert response.data["confidence_threshold"] == 0.6  # PaddleOCR dışındaki yöntemlerde OCR_LOW_CONFIDENCE
 
     def test_non_pdf_content_gets_reader_error_report(self, student_client):
         png = SimpleUploadedFile("ek16.png", b"\x89PNG\r\n\x1a\n0000", content_type="image/png")

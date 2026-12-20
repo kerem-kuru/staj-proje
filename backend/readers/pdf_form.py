@@ -6,7 +6,7 @@ tanıyıp yanındaki hücrenin metnini alır. İmza ve kaşe, ilgili kutudaki g�
 nesnelerinden anlaşılır.
 
 Taranmış belgelerde ve fotoğraflarda metin katmanı yoktur; bunlar `ScannedDocumentError`
-ile bildirilir ve otomatik okuyucu tarafından OCR okuyucusuna (TrOCR) yönlendirilir.
+ile bildirilir ve otomatik okuyucu tarafından tarama okuyucusuna (varsayılan PaddleOCR) yönlendirilir.
 """
 import io
 import re

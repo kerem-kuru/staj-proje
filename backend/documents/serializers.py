@@ -3,7 +3,7 @@ from typing import Any
 from rest_framework import serializers
 
 from internship_forms.serializers import GoogleFormSubmissionSerializer
-from readers.ek16 import Ek16Data
+from readers.ek16 import Ek16Data, low_confidence_threshold
 from validation.models import ValidationReport
 
 from .models import Document
@@ -28,6 +28,7 @@ class DocumentSerializer(serializers.ModelSerializer):
     permissions = serializers.SerializerMethodField()
     student_department = serializers.CharField(source="student.department", read_only=True)
     read_method = serializers.SerializerMethodField()
+    confidence_threshold = serializers.SerializerMethodField()
     is_processing = serializers.SerializerMethodField()
     google_form = serializers.SerializerMethodField()
 
@@ -45,6 +46,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             "student_name",
             "student_department",
             "read_method",
+            "confidence_threshold",
             "is_processing",
             "google_form",
             "extracted_data",
@@ -69,6 +71,10 @@ class DocumentSerializer(serializers.ModelSerializer):
     def get_read_method(self, obj: Document) -> str | None:
         report = obj.reports.first()
         return obj.extracted_data.get("read_method") or (report.reader_name if report else None)
+
+    def get_confidence_threshold(self, obj: Document) -> float:
+        """Arayüz bu değerin altındaki OCR güven puanlarını "düşük" gösterir (doğrulayıcıyla aynı eşik)."""
+        return low_confidence_threshold(self.get_read_method(obj))
 
     def get_is_processing(self, obj: Document) -> bool:
         """Arayüz bu değer True iken sonucu birkaç saniyede bir yeniden sorar."""

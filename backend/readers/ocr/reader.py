@@ -1,4 +1,6 @@
-"""TrOCR tabanlı Ek-16 okuyucu: taranmış PDF, JPEG ve PNG belgeler için.
+"""OCR tabanlı Ek-16 okuyucu: taranmış PDF, JPEG ve PNG belgeler için.
+
+Tanıyıcı değiştirilebilir: PaddleOcrFormReader PaddleOCR (PP-OCR), OcrFormReader TrOCR kullanır.
 
 İşlem hattı (her adım ayrı bir sınıf/fonksiyondadır):
 
@@ -7,14 +9,14 @@
   3. Hücre kırpma       Şablondaki her alanın değer hücresi hizalanmış sayfadan kesilir.
   4. Temizleme          Şablonun basılı çizgi ve etiketleri maskelenir; geriye yalnızca kullanıcının
                         yazdığı mürekkep kalır.
-  5. Boş alan kontrolü  Mürekkep oranı eşiğin altındaki hücre boş sayılır (TrOCR'a hiç verilmez;
+  5. Boş alan kontrolü  Mürekkep oranı eşiğin altındaki hücre boş sayılır (tanıyıcıya hiç verilmez;
                         model boş görüntüde uydurma metin üretebildiği için bu adım şarttır).
   6. Satır bölütleme    Yatay izdüşüm profili ile çok satırlı hücreler (adres) satırlara ayrılır.
-  7. Tanıma             Tüm satırlar tek seferde, toplu (batch) olarak TrOCR'a verilir.
+  7. Tanıma             Tüm satırlar tek seferde, toplu (batch) olarak tanıyıcıya verilir.
   8. Son işlem          FieldPostprocessor alan türüne göre düzeltir (rakam karışıklıkları, tarih,
                         telefon, E/H, sözlük destekli Türkçe karakter geri kazanımı).
   9. İşaret/kaşe/imza   Onay kutucukları, kaşe-imza alanı ve onay kutularındaki mürekkep oranından
-                        anlaşılır (bunlar metin değildir, TrOCR kullanılmaz).
+                        anlaşılır (bunlar metin değildir, tanıyıcı kullanılmaz).
 
 Sonuç diğer okuyucularla aynı `Ek16Data` yapısıdır; denetim kuralları değişmeden çalışır.
 """
@@ -30,7 +32,7 @@ from ..form_layout import split_combined_cells
 from .alignment import FormAligner
 from .imaging import crop_line, ink_ratio, load_page_image, split_lines, user_ink
 from .postprocess import FieldPostprocessor
-from .recognizer import Recognition, TextRecognizer, shared_trocr
+from .recognizer import Recognition, TextRecognizer, shared_paddleocr, shared_trocr
 from .template import FormTemplate, load_template
 
 if TYPE_CHECKING:
@@ -68,9 +70,13 @@ class OcrFormReader(DocumentReader):
     @property
     def recognizer(self) -> TextRecognizer:
         if self._recognizer is None:
-            ocr = settings.OCR
-            self._recognizer = shared_trocr(ocr["MODEL"], ocr["DEVICE"], ocr["NUM_BEAMS"], ocr["BATCH_SIZE"])
+            self._recognizer = self._default_recognizer()
         return self._recognizer
+
+    def _default_recognizer(self) -> TextRecognizer:
+        """Ayarlardaki tanıyıcı modeli; alt sınıflar farklı bir model seçer."""
+        ocr = settings.OCR
+        return shared_trocr(ocr["MODEL"], ocr["DEVICE"], ocr["NUM_BEAMS"], ocr["BATCH_SIZE"])
 
     def _extract(self, content: bytes, document: "Document") -> Ek16Data:
         page = load_page_image(content, document.original_filename)
@@ -125,7 +131,7 @@ class OcrFormReader(DocumentReader):
         box = template.to_pixels(bbox, inset=1.5)
         ink = user_ink(aligned, template.ink_mask, box)
         if ink_ratio(ink) < BLANK_CELL_RATIO:
-            return _CellCrop(cell, [])  # boş alan: TrOCR'a gönderilmez
+            return _CellCrop(cell, [])  # boş alan: tanıyıcıya gönderilmez
         x0, y0, x1, y1 = box
         cell_gray = aligned[y0:y1, x0:x1]
         return _CellCrop(cell, [crop_line(cell_gray, ink, line) for line in split_lines(ink)])
@@ -142,6 +148,16 @@ class OcrFormReader(DocumentReader):
             ratio = ink_ratio(user_ink(aligned, template.ink_mask, template.to_pixels(region)))
             lines.append(f"{option}-{'☒' if ratio > CHECKBOX_MARK_RATIO else '☐'}")
         return "\n".join(lines)
+
+
+class PaddleOcrFormReader(OcrFormReader):
+    """Aynı işlem hattı (hizalama, kırpma, boş alan, satır bölme, son işlem); tanıma PaddleOCR (PP-OCR) ile."""
+
+    name = "paddleocr"
+
+    def _default_recognizer(self) -> TextRecognizer:
+        paddle = settings.PADDLEOCR
+        return shared_paddleocr(paddle["MODEL_TYPE"], paddle["VERSION"], paddle["LANG"], settings.OCR["BATCH_SIZE"])
 
 
 def lexicon_for(document: Any) -> dict[str, list[str]]:

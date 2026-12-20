@@ -1,7 +1,7 @@
 """Formdan okunan ham metni tipli değerlere çeviren yardımcılar.
 
 Her ayrıştırıcı boş metin için None döndürür, anlaşılamayan metin için ValueError fırlatır.
-Okuyucular (PDF, Word, TrOCR) aynı kuralları paylaşsın diye ortak tutulur.
+Okuyucular (PDF, Word, OCR) aynı kuralları paylaşsın diye ortak tutulur.
 """
 import re
 from datetime import date

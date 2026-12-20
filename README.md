@@ -18,7 +18,7 @@ Sistem yalnızca Ek-16 işler: farklı bir belge yüklenirse reddedilir.
 - Okulun öğrenci listesinde kayıtlı numarasıyla hesap açar.
 - Staj yapacağı haftalık günleri ve tarih aralığını seçip Ek-16'yı yükler (PDF, Word, JPEG, PNG). Belge arka
   planda okunup denetlenir; sayfa sonuç hazır olunca kendiliğinden güncellenir.
-- El yazısıyla doldurulup taranmış ya da fotoğrafı çekilmiş formlar yapay zekâ (Gemini) ile okunur.
+- El yazısıyla doldurulup taranmış ya da fotoğrafı çekilmiş formlar sunucuda PaddleOCR ile okunur.
 - Formdan okunan bilgileri ve bulunan her hatayı/uyarıyı ayrı ayrı inceler.
 - "Hatalı/Eksik" çıkan formu düzeltip yeniden yükler; önceki denetim raporları saklanır.
 - Staj evrakı teslim Google Form'unun adresini girer. Adres geçersizse pop-up uyarı çıkar; belge
@@ -65,7 +65,7 @@ Form, Kocaeli Üniversitesi Mühendislik Fakültesi Staj Kabul Formu (Ek-16) şa
 | Sağlık yardım statüsünde tek seçim, 25 yaş notu | … 25 yaş ve üstü öğrenciler sağlık yardım statüsünde 6 numaralı seçeneği işaretler. (uyarı) |
 | Yurtdışı / ücretli staj yükümlülükleri | Ücretli stajda staj bitiminde EK-18 … dekontla birlikte komisyona teslim edilmelidir. (uyarı) |
 | İşveren kısmı kaşe ve imzalı; öğrenci ve danışman onay kısımları boş | Öğrenci onay kısmı boş bırakılmalı. |
-| Okuma güveni (yalnızca TrOCR açıkken) | 'Staj yeri adı' el yazısından düşük güvenle (%42) okundu; değeri kontrol edin … (uyarı) |
+| Okuma güveni (PaddleOCR / TrOCR ile okunan belgelerde) | 'Staj yeri adı' el yazısından düşük güvenle (%42) okundu; değeri kontrol edin … (uyarı) |
 
 Hatalar formun onaylanmasını engeller. Uyarılar ise yalnızca bilgilendirme amaçlıdır.
 
@@ -76,10 +76,20 @@ otomatik seçilir:
 |-------|---------|
 | Bilgisayarda doldurulup PDF kaydedilmiş Ek-16 | PDF tablo hücreleri (pdfplumber) |
 | Word (.docx) | Word tabloları ve onay kutusu denetimleri (python-docx) |
-| Taranmış PDF, JPEG, PNG, içine taranmış sayfa yapıştırılmış Word | Tarama okuyucusu (`SCAN_READER`): Gemini (varsayılan) |
+| Taranmış PDF, JPEG, PNG, içine taranmış sayfa yapıştırılmış Word | Tarama okuyucusu (`SCAN_READER`): PaddleOCR (varsayılan), Gemini ya da TrOCR |
 | Eski Word (.doc) | Okunamaz; .docx ya da PDF olarak kaydetmesi istenir |
 
-**Gemini okuyucu (varsayılan):** Belge, Gemini'nin `generateContent` ucuna gönderilir; model formdaki değerleri
+**PaddleOCR okuyucu (varsayılan):** Tanıma modeli tek satır okuduğu için sayfa önce boş Ek-16 şablonuna
+hizalanır (ORB + RANSAC homografi), her alanın hücresi kırpılır, şablonun basılı çizgileri silinir, boş hücreler
+elenir ve satırlar bölütlenir. Satırlar toplu olarak PaddleOCR'ın PP-OCRv6 tanıma modeline verilir (çok dilli
+model; ş, ğ, ı, İ gibi Türkçe karakterleri içerir). Okunan metin alan türüne göre düzeltilir (rakam karışıklıkları,
+tarih/telefon biçimi, öğrencinin kaydıyla sözlük destekli Türkçe karakter düzeltmesi). Onay kutuları, kaşe/imza ve
+onay kısımları mürekkep yoğunluğundan anlaşılır. Belge sunucudan dışarı çıkmaz. PaddleOCR'ın kendi çalışma ortamı
+PaddlePaddle Python 3.14'ü desteklemediği için aynı modellerin ONNX hâli RapidOCR + ONNX Runtime ile çalıştırılır.
+Güven puanı karakter olasılıklarının ortalamasıdır ve yanlış okunan alanlarda bile yüksek çıkabildiği için
+"kontrol edin" eşiği PaddleOCR'a ayrı ayarlanmıştır (`PADDLEOCR_LOW_CONFIDENCE`, 0,85).
+
+**Gemini okuyucu (`SCAN_READER=gemini`):** Belge, Gemini'nin `generateContent` ucuna gönderilir; model formdaki değerleri
 sabit bir JSON şemasına göre ham metin olarak döndürür (tahmin etmemesi, boş alanı boş bırakması istenir). Ham
 metinler PDF/Word okuyucularıyla aynı ayrıştırıcılardan geçer, yani denetim kuralları değişmez. Görüntüden okunan
 belgede ad/adres gibi alanlarda küçük harf hatalarına veri setiyle karşılaştırırken pay tanınır. Kota (429) ya da
@@ -88,11 +98,12 @@ açıklayıcı mesaj gösterilir. **KVKK:** belge içeriği (kimlik no, adres, t
 katmanda Google gönderilen veriyi ürünlerini geliştirmek için kullanabilir; gerçek öğrenci verisiyle kullanmadan
 önce kurum onayı ve ücretli katman gerekir. Denemeler kurgusal veriyle yapılmıştır.
 
-**TrOCR (şu an devre dışı):** Kodu `readers/ocr/` altında ve testleriyle duruyor; `SCAN_READER=trocr` ile açılır.
-TrOCR yalnızca tek satırlık metin okuyabildiği için sayfa önce boş Ek-16 şablonuna hizalanır (ORB +
-RANSAC homografi), her alanın hücresi kırpılır, şablonun basılı çizgileri silinir, boş hücreler elenir ve
-satırlar bölütlenir. Okunan metin alan türüne göre düzeltilir (rakam karışıklıkları, tarih/telefon biçimi,
-aksan farkları). Onay kutuları, kaşe/imza ve onay kısımları mürekkep yoğunluğundan anlaşılır.
+**TrOCR (`SCAN_READER=trocr`):** PaddleOCR ile aynı işlem hattını kullanır; yalnızca satır tanıyıcısı
+Microsoft TrOCR'dır (`PaddleOcrFormReader`, `OcrFormReader`'dan türer).
+
+Aynı sentetik el yazısı örneklerinde (3 el yazısı taraması + 1 bilgisayarla doldurulmuş formun görüntüsü,
+toplam 108 alan) ölçülen doğruluk: PaddleOCR PP-OCRv6 small 76/108 (form başına ~1 sn), medium 82/108 (~1 sn),
+TrOCR-small 55/108 (~10 sn). Hataların çoğu Türkçe karakterler (ı→i, ş→s) ve e-postadaki `@` işaretidir.
 
 ## Teknolojiler
 
@@ -100,7 +111,7 @@ aksan farkları). Onay kutuları, kaşe/imza ve onay kısımları mürekkep yoğ
 |--------|-----------|
 | Backend | Python, Django 6.1, Django REST Framework, JWT (simplejwt) |
 | PDF / Word okuma | pdfplumber (tablo hücreleri), python-docx |
-| Tarama okuma | Google Gemini (REST, urllib); devre dışı seçenek: Microsoft TrOCR (transformers + PyTorch), OpenCV |
+| Tarama okuma | PaddleOCR PP-OCRv6 (RapidOCR + ONNX Runtime), OpenCV; seçenek: Google Gemini (REST), Microsoft TrOCR (transformers + PyTorch) |
 | Ek-17 ve raporlar | lxml: fakültenin Excel şablonunun XML'i doğrudan doldurulur, şablon aslına uygun kalır; Excel raporu openpyxl |
 | Google Form | urllib (formun herkese açık sayfası ve formResponse adresi) |
 | Frontend | React 19, Vite, React Router, axios |
@@ -116,10 +127,10 @@ Proje, nesne yönelimli programlamanın dört ilkesini kodda açıkça gösterec
   form sağlayıcısını, `Dispatcher` işin nerede çalıştığını, `Ek17Exporter` çıktı biçimini gizler.
 - **Kalıtım:** `BaseValidator → FieldFormatValidator → TurkishIdValidator / ForeignIdValidator / EmailFormatValidator /
   PhoneFormatValidator / AddressFormatValidator` hiyerarşisi kuruldu. Ayrıca `RolePermission → IsStudent / IsAdmin`,
-  `DocumentReader → PdfFormReader / DocxFormReader / OcrFormReader / AutoDocumentReader / MockDocumentReader`.
+  `DocumentReader → PdfFormReader / DocxFormReader / OcrFormReader (→ PaddleOcrFormReader) / GeminiFormReader / AutoDocumentReader / MockDocumentReader`.
 - **Çok biçimlilik:** `ValidationEngine` tüm kuralları aynı `validate()` çağrısıyla çalıştırır.
-  `AutoDocumentReader` dosya türüne göre okuyuculardan birine `read_bytes()` ile devreder. Testlerde
-  `TrOcrRecognizer` yerine sabit yanıtlı tanıyıcı, `BackgroundDispatcher` yerine `InlineDispatcher` kullanılır.
+  `AutoDocumentReader` dosya türüne göre okuyuculardan birine `read_bytes()` ile devreder. OCR okuyucusu
+  `TextRecognizer` arayüzü üzerinden `PaddleOcrRecognizer` ya da `TrOcrRecognizer` ile çalışır; testlerde sabit yanıtlı tanıyıcı, `BackgroundDispatcher` yerine `InlineDispatcher` kullanılır.
   `NationalIdValidator` uyruğa göre T.C. ya da yabancı kimlik kuralını çalıştırır. Öğrenci ve yönetici
   politikaları aynı arayüzü farklı kurallarla uygular.
 - **Kapsülleme:** Belgenin statüsü yalnızca izin verilen geçişlerle değişir; model kuralı atlayan
@@ -144,7 +155,9 @@ python manage.py seed_demo        # örnek öğrenci listesi + demo hesaplar (ya
 python manage.py runserver
 ```
 
-Taranmış belgeler için `.env`'ye `GEMINI_API_KEY` girilmelidir (Google AI Studio). `SCAN_READER=trocr`
+Taranmış belgeler varsayılan olarak PaddleOCR ile okunur; PP-OCRv6 small modeli `rapidocr` paketine gömülü
+geldiği için ek indirme gerekmez. `PADDLEOCR_MODEL_TYPE=medium` seçilirse ilk taranmış belgede ~77 MB'lık model
+indirilir. `SCAN_READER=gemini` için `.env`'ye `GEMINI_API_KEY` girilmelidir (Google AI Studio). `SCAN_READER=trocr`
 seçilirse ilk taranmış belge geldiğinde TrOCR modeli Hugging Face'ten indirilir (`OCR_MODEL`, varsayılan
 `microsoft/trocr-small-handwritten`, ~250 MB) ve önbelleğe alınır. İnternetsiz bir makinede model klasörü
 önceden indirilip `OCR_MODEL` yerel yol olarak verilebilir. NVIDIA GPU ve CUDA'lı torch varsa
@@ -152,7 +165,7 @@ seçilirse ilk taranmış belge geldiğinde TrOCR modeli Hugging Face'ten indiri
 
 Windows'ta Akıllı Uygulama Denetimi (Smart App Control) açıksa çok yeni çıkmış torch sürümlerinin DLL'i
 engellenebilir ("Uygulama Denetimi ilkesi bu dosyayı engelledi"); bu yüzden OCR paketleri denenmiş sürümlere
-sabitlendi (torch 2.14.1, sentencepiece 0.2.1; bkz. `requirements.txt`).
+sabitlendi (onnxruntime 1.31.1, torch 2.14.1, sentencepiece 0.2.1; bkz. `requirements.txt`).
 
 ### Frontend
 

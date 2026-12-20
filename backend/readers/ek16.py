@@ -1,6 +1,6 @@
 """Ek-16 (Kocaeli Üniversitesi Mühendislik Fakültesi Staj Kabul Formu) bilgilerinin tipli gösterimi.
 
-Okuyucular (PDF, Word, Gemini, TrOCR, Mock) bu yapıyı üretir; denetleyiciler bu yapıyı tüketir.
+Okuyucular (PDF, Word, PaddleOCR, Gemini, TrOCR, Mock) bu yapıyı üretir; denetleyiciler bu yapıyı tüketir.
 Böylece denetim kuralları belgenin nasıl okunduğundan bağımsızdır.
 Alanlar formdaki sırayla tanımlanmıştır; etiketler formdaki adlardır.
 """
@@ -14,7 +14,21 @@ from .parsing import clean, parse_choice, parse_date, parse_int, parse_text, par
 DATE_FIELDS = ("birth_date", "start_date", "end_date", "student_approval_date")
 HEALTH_STATUS_OPTIONS = range(1, 7)
 NO_SOCIAL_SECURITY = 6  # "Herhangi bir sosyal güvencem olmadığından sağlık yardımı alamıyorum"
-IMAGE_READ_METHODS = frozenset({"gemini", "trocr"})  # taranmış belge/fotoğraf okuyan yöntemler
+IMAGE_READ_METHODS = frozenset({"paddleocr", "gemini", "trocr"})  # taranmış belge/fotoğraf okuyan yöntemler
+
+
+def low_confidence_threshold(read_method: str | None) -> float:
+    """Bu güvenin altında okunan alan "kontrol edin" uyarısı alır.
+
+    Modellerin puan ölçekleri farklıdır: PaddleOCR (CTC, karakter olasılıklarının ortalaması) yanlış
+    okuduğu alanlara bile çoğunlukla 0,7-0,99 verir; TrOCR'ın puanı (token olasılıklarının geometrik
+    ortalaması) belirgin biçimde düşüktür. Bu yüzden eşik okuma yöntemine göre ayrı ayarlanır.
+    """
+    from django.conf import settings
+
+    if read_method == "paddleocr":
+        return settings.PADDLEOCR["LOW_CONFIDENCE"]
+    return settings.OCR["LOW_CONFIDENCE"]
 
 
 def _field(label: str, kind: str = "text", default: Any = None) -> Any:
@@ -65,11 +79,11 @@ class Ek16Data:
     has_advisor_entry: bool = _field("Staj danışmanı onay kısmı dolu", "flag", False)
     # Okunan ama anlaşılamayan değerler: alan adı -> formdaki ham metin
     unparsed: dict[str, str] = field(default_factory=dict, metadata={"label": "Anlaşılamayan değerler", "kind": "meta"})
-    # Belgenin hangi yöntemle okunduğu: pdf (metin katmanı), docx (Word tablosu), gemini / trocr (tarama), mock
+    # Belgenin hangi yöntemle okunduğu: pdf (metin katmanı), docx (Word tablosu), paddleocr / gemini / trocr (tarama), mock
     read_method: str | None = field(default=None, metadata={"label": "Okuma yöntemi", "kind": "meta"})
     # OCR ile okunan alanların güven puanı (0-1). Metin katmanından okunan belgelerde boştur.
     confidence: dict[str, float] = field(default_factory=dict, metadata={"label": "OCR güveni", "kind": "meta"})
-    # TrOCR'ın düzeltme öncesi ham çıktısı (form hücresi -> metin); yönetici incelemesi için saklanır.
+    # OCR'ın (PaddleOCR / TrOCR) düzeltme öncesi ham çıktısı (form hücresi -> metin); yönetici incelemesi için saklanır.
     ocr_text: dict[str, str] = field(default_factory=dict, metadata={"label": "OCR ham çıktısı", "kind": "meta"})
 
     @property

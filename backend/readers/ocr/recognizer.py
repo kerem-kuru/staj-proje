@@ -149,8 +149,89 @@ class TrOcrRecognizer(TextRecognizer):
         return confidences
 
 
-_shared: TrOcrRecognizer | None = None
+class PaddleOcrRecognizer(TextRecognizer):
+    """PaddleOCR'ın PP-OCR tanıma (rec) modeli; ONNX Runtime ile RapidOCR üzerinden çalışır.
+
+    PaddleOCR'ın kendi çalışma ortamı (PaddlePaddle) Python 3.14'ü desteklemediği için aynı modellerin
+    ONNX'e çevrilmiş hâli kullanılır. Yalnızca tanıma aşaması çalışır: metin bölgesi bulma (det) ve yön
+    sınıflandırma (cls) gerekmez, çünkü satırları şablon hizalaması ve izdüşüm zaten çıkarır.
+
+    PP-OCR tanıyıcısı (SVTR tabanlı) satır görüntüsünü 48 piksel yüksekliğe getirir, genişlik boyunca
+    karakter olasılıkları üretir ve CTC kod çözme ile metne çevirir. Güven puanı, seçilen karakterlerin
+    olasılık ortalamasıdır. PP-OCRv6 çok dilli modeli Türkçe karakterleri (ş, ğ, ı, İ ...) içerir;
+    `small` modeli pakete gömülü gelir (indirme gerekmez), `tiny`/`medium` ilk kullanımda indirilir.
+    """
+
+    name = "paddleocr"
+
+    def __init__(self, model_type: str = "small", version: str = "PP-OCRv6", lang: str = "tr", batch_size: int = 8) -> None:
+        self._model_type = model_type
+        self._version = version
+        self._lang = lang
+        self._batch_size = batch_size
+        self._lock = threading.Lock()
+        self._rec: Any = None
+
+    @property
+    def key(self) -> tuple[str, str, str]:
+        return self._version, self._model_type, self._lang
+
+    def _load(self) -> None:
+        if self._rec is not None:
+            return
+        try:
+            from rapidocr import RapidOCR
+            from rapidocr.utils.typings import ModelType, OCRVersion
+        except ImportError as exc:
+            raise ReaderError("OCR bileşenleri (rapidocr, onnxruntime) kurulu değil.") from exc
+        logger.info("PaddleOCR modeli yükleniyor: %s %s (%s)", self._version, self._model_type, self._lang)
+        try:
+            engine = RapidOCR(params={
+                "Global.use_det": False,
+                "Global.use_cls": False,
+                "Global.log_level": "warning",
+                "Rec.ocr_version": OCRVersion(self._version),
+                "Rec.model_type": ModelType(self._model_type),
+                "Rec.lang_type": self._lang,
+                "Rec.rec_batch_num": self._batch_size,
+            })
+            # Toplu (batch) tanıma için RapidOCR'ın tanıma bileşeni doğrudan kullanılır
+            # (RapidOCR.__call__ tek görüntü alır). rapidocr sürümü requirements.txt'de sabitlidir.
+            self._rec = engine._load_rec_model()
+        except (OSError, ValueError) as exc:
+            raise ReaderError("OCR modeli yüklenemedi; model dosyalarına ulaşılamıyor.") from exc
+
+    def recognize(self, lines: Sequence[Image.Image]) -> list[Recognition]:
+        if not lines:
+            return []
+        import cv2
+        import numpy as np
+        from rapidocr.ch_ppocr_rec.typings import TextRecInput
+
+        images = [cv2.cvtColor(np.asarray(line.convert("L")), cv2.COLOR_GRAY2BGR) for line in lines]
+        with self._lock:
+            self._load()
+            output = self._rec(TextRecInput(img=images))
+        return [
+            Recognition((text or "").strip(), round(float(score), 4))
+            for text, score in zip(output.txts, output.scores, strict=True)
+        ]
+
+
 _shared_lock = threading.Lock()
+_shared_paddle: PaddleOcrRecognizer | None = None
+
+
+def shared_paddleocr(model_type: str, version: str, lang: str, batch_size: int) -> PaddleOcrRecognizer:
+    """Model belleğe bir kez yüklenir ve tüm istekler arasında paylaşılır."""
+    global _shared_paddle
+    with _shared_lock:
+        if _shared_paddle is None or _shared_paddle.key != (version, model_type, lang):
+            _shared_paddle = PaddleOcrRecognizer(model_type, version, lang, batch_size)
+        return _shared_paddle
+
+
+_shared: TrOcrRecognizer | None = None
 
 
 def shared_trocr(model_name: str, device: str, num_beams: int, batch_size: int) -> TrOcrRecognizer:

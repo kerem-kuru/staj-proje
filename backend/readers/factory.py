@@ -11,17 +11,25 @@ from .mock import MockDocumentReader
 from .pdf_form import PdfFormReader
 
 
-def _ocr_reader() -> DocumentReader:
+def _paddleocr_reader() -> DocumentReader:
+    from .ocr.reader import PaddleOcrFormReader  # OpenCV/ONNX Runtime gerektirir; yalnızca seçilirse yüklenir
+
+    return PaddleOcrFormReader()
+
+
+def _trocr_reader() -> DocumentReader:
     from .ocr.reader import OcrFormReader  # OpenCV/torch gerektirir; yalnızca seçilirse yüklenir
 
     return OcrFormReader()
 
 
 # Taranmış PDF, fotoğraf ve Word içindeki taramaları okuyan yöntemler (SCAN_READER ile seçilir).
-# TrOCR şu an devre dışı (varsayılan gemini); kodu readers/ocr/ altında duruyor, SCAN_READER=trocr ile açılır.
+# Varsayılan paddleocr (yerelde çalışır). PaddleOCR ve TrOCR aynı OCR hattını (readers/ocr/) paylaşır,
+# yalnızca satır tanıyıcıları farklıdır.
 SCAN_READERS: dict[str, Callable[[], DocumentReader]] = {
+    "paddleocr": _paddleocr_reader,
     GeminiFormReader.name: GeminiFormReader,
-    "trocr": _ocr_reader,
+    "trocr": _trocr_reader,
 }
 
 READERS: dict[str, Callable[[], DocumentReader]] = {

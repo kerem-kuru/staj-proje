@@ -13,7 +13,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from internship_forms.models import SubmissionStatus
-from readers.ek16 import IMAGE_READ_METHODS, Ek16Data
+from readers.ek16 import IMAGE_READ_METHODS, Ek16Data, low_confidence_threshold
 from validation.models import ValidationReport
 
 from ..models import Document
@@ -40,6 +40,7 @@ ISSUE_LABELS = {
 READ_METHOD_LABELS = {
     "pdf": "PDF (metin katmanı)",
     "docx": "Word (.docx)",
+    "paddleocr": "Tarama / fotoğraf (PaddleOCR)",
     "gemini": "Tarama / fotoğraf (Gemini)",
     "trocr": "OCR (TrOCR)",
     "mock": "Deneme okuyucu",
@@ -76,9 +77,13 @@ def build_statistics(documents: QuerySet[Document]) -> dict[str, Any]:
             else:
                 warnings += 1
         issue_counter.update(codes_in_report)  # bir belgede aynı türden birden çok hata bir kez sayılır
-    for confidence in documents.values_list("extracted_data__confidence", flat=True):
+    low_confidence = 0
+    for confidence, read_method in documents.values_list("extracted_data__confidence", "extracted_data__read_method"):
         if isinstance(confidence, dict):
-            confidences.extend(float(v) for v in confidence.values())
+            values = [float(v) for v in confidence.values()]
+            confidences.extend(values)
+            threshold = low_confidence_threshold(read_method)
+            low_confidence += sum(1 for v in values if v < threshold)
 
     total = documents.count()
     return {
@@ -109,7 +114,7 @@ def build_statistics(documents: QuerySet[Document]) -> dict[str, Any]:
             "documents": sum(method_counter.get(method, 0) for method in IMAGE_READ_METHODS),
             "fields": len(confidences),
             "average_confidence": round(sum(confidences) / len(confidences), 3) if confidences else None,
-            "low_confidence_fields": sum(1 for c in confidences if c < 0.6),
+            "low_confidence_fields": low_confidence,
         },
     }
 

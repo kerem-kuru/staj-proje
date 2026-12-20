@@ -135,12 +135,24 @@ CORS_EXPOSE_HEADERS = ["Content-Disposition", "X-Ek17-Sheets"]
 # --- Proje ayarları ---------------------------------------------------------
 
 # auto: dosya türüne göre seçer (PDF metin katmanı / Word tablosu / taranmışsa SCAN_READER)
-# pdf | docx | gemini | trocr: yalnızca o okuyucu | mock: yalnızca test (dosyaya bakmaz)
+# pdf | docx | paddleocr | gemini | trocr: yalnızca o okuyucu | mock: yalnızca test (dosyaya bakmaz)
 DOCUMENT_READER = os.getenv("DOCUMENT_READER", "auto")
 
 # Taranmış PDF, fotoğraf ve Word içindeki taramaları okuyan yöntem:
-# gemini (varsayılan) | trocr (şu an devre dışı, kodu readers/ocr/ altında duruyor) | none (tarama okunmaz)
-SCAN_READER = os.getenv("SCAN_READER", "gemini")
+# paddleocr (varsayılan, yerelde çalışır) | gemini (belge Google'a gönderilir) | trocr | none (tarama okunmaz)
+SCAN_READER = os.getenv("SCAN_READER", "paddleocr")
+
+# PaddleOCR (PP-OCR) tanıma modeli; ONNX Runtime ile çalışır (RapidOCR). Yalnızca SCAN_READER=paddleocr iken.
+PADDLEOCR = {
+    "VERSION": os.getenv("PADDLEOCR_VERSION", "PP-OCRv6"),
+    # tiny | small (pakete gömülü, indirme yok) | medium (ilk kullanımda ~77 MB indirilir; ölçümde daha doğru)
+    "MODEL_TYPE": os.getenv("PADDLEOCR_MODEL_TYPE", "small"),
+    # PP-OCRv6 çok dilli modeli Türkçeyi içerir
+    "LANG": os.getenv("PADDLEOCR_LANG", "tr"),
+    # PaddleOCR'ın güven puanları yüksek çıkar (yanlış okunan alanlarda bile 0,7-0,99); ölçümde doğru
+    # okunan alanların en düşüğü 0,856 idi. Bu eşiğin altı "kontrol edin" uyarısı alır.
+    "LOW_CONFIDENCE": float(os.getenv("PADDLEOCR_LOW_CONFIDENCE", "0.85")),
+}
 
 GEMINI = {
     "API_KEY": os.getenv("GEMINI_API_KEY", ""),
@@ -154,14 +166,15 @@ GEMINI = {
 # sync: istek içinde çalışır (testler ve hata ayıklama)
 DOCUMENT_PROCESSING = os.getenv("DOCUMENT_PROCESSING", "background")
 
+# OCR hattının ortak ayarları (PaddleOCR ve TrOCR); MODEL/DEVICE/NUM_BEAMS yalnızca TrOCR içindir.
 OCR = {
-    # Hugging Face model adı ya da yerel klasör yolu
+    # TrOCR: Hugging Face model adı ya da yerel klasör yolu
     "MODEL": os.getenv("OCR_MODEL", "microsoft/trocr-small-handwritten"),
     # auto: CUDA varsa GPU, yoksa CPU
     "DEVICE": os.getenv("OCR_DEVICE", "auto"),
     "NUM_BEAMS": int(os.getenv("OCR_NUM_BEAMS", "3")),
     "BATCH_SIZE": int(os.getenv("OCR_BATCH_SIZE", "8")),
-    # Bu güvenin altında okunan alanlar raporda "kontrol edin" uyarısı alır
+    # TrOCR: bu güvenin altında okunan alanlar raporda "kontrol edin" uyarısı alır
     "LOW_CONFIDENCE": float(os.getenv("OCR_LOW_CONFIDENCE", "0.6")),
     # Veri setiyle karşılaştırmada OCR'ın harf hatalarına tanınan pay (0-1 benzerlik)
     "MATCH_SIMILARITY": float(os.getenv("OCR_MATCH_SIMILARITY", "0.85")),

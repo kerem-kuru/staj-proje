@@ -37,7 +37,7 @@ export function StudentDashboard() {
         <h2>Ek-16 yükle</h2>
         <p className="muted">
           Staj yapacağınız günleri seçip Ek-16 belgenizi yükleyin (Word, PDF, JPEG veya PNG). Bilgisayarda doldurulmuş
-          formlar doğrudan, el yazısıyla doldurulup taranmış ya da fotoğraflanmış formlar yapay zekâ (Gemini) ile okunur.
+          formlar doğrudan, el yazısıyla doldurulup taranmış ya da fotoğraflanmış formlar metin tanıma (PaddleOCR) ile okunur.
           Sistem belgeyi arka planda denetleyip eksikleri raporlar.
         </p>
         <InternshipPlanFields plan={plan} onChange={setPlan} />

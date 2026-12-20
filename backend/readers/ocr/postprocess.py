@@ -116,6 +116,9 @@ def normalize_phone(text: str) -> str:
     # 13 karakterlik, 2. ve 3. karakteri '90' olan dizi başka bir telefon biçimine uymadığı için '+90' sayılır.
     if len(compact) == 13 and compact[1:].isdigit() and compact[1:3] == "90" and compact[0] in "+14tT":
         return _format_tr_phone(compact[3:])
+    # PaddleOCR ise '+' işaretini okuyup ardına bir de '1' ekleyebiliyor ('+190 555…').
+    if len(compact) == 14 and compact[0] == "+" and compact[1] in "14" and compact[2:4] == "90" and compact[2:].isdigit():
+        return _format_tr_phone(compact[4:])
     return fixed  # '+90' yazılmamışsa dokunulmaz; biçim kuralı hatayı raporlar
 
 

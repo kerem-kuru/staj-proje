@@ -93,6 +93,10 @@ def test_plus_sign_read_as_digit_is_recovered():
     assert normalize_phone("1902621234567") == "+90 262 123 45 67"
     assert normalize_phone("4905551234567") == "+90 555 123 45 67"
     assert normalize_phone("05551234567") == "05551234567"  # 11 hane: '+90' yok, dokunulmaz
+    # PaddleOCR: '+' okunmuş, ardına fazladan '1' eklenmiş
+    assert normalize_phone("+190 555 123 4567") == "+90 555 123 45 67"
+    assert normalize_phone("+1905551234567") == "+90 555 123 45 67"
+    assert normalize_phone("+19055512345678") == "+19055512345678"  # hane sayısı tutmuyor: dokunulmaz
 
 
 def test_email_dots_read_as_dashes():

@@ -11,6 +11,7 @@ const READ_METHODS = [
   { value: '', label: 'Tümü' },
   { value: 'pdf', label: 'PDF metin katmanı' },
   { value: 'docx', label: 'Word' },
+  { value: 'paddleocr', label: 'Tarama / fotoğraf (PaddleOCR)' },
   { value: 'gemini', label: 'Tarama / fotoğraf (Gemini)' },
 ]
 const FORM_STATUSES = [

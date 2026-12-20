@@ -12,13 +12,13 @@ function ConfidenceCell({ value, threshold }) {
   if (value === null || value === undefined) return <td className="muted">—</td>
   const percent = Math.round(value * 100)
   return (
-    <td className={value < threshold ? 'confidence-low' : 'confidence-ok'} title="TrOCR güven puanı">
+    <td className={value < threshold ? 'confidence-low' : 'confidence-ok'} title="OCR güven puanı">
       %{percent}
     </td>
   )
 }
 
-// OCR ile okunan belgede her alanın yanında TrOCR güven puanı gösterilir.
+// OCR ile okunan belgede her alanın yanında güven puanı gösterilir; eşik okuma yöntemine göre backend'den gelir.
 export function ExtractedDataTable({ fields, ocrText, threshold = 0.6 }) {
   if (!fields?.length) return <p className="muted">Belgeden okunan bilgi yok.</p>
   const isOcr = fields.some((field) => field.confidence !== null && field.confidence !== undefined)
@@ -47,7 +47,7 @@ export function ExtractedDataTable({ fields, ocrText, threshold = 0.6 }) {
       </table>
       {isOcr && ocrText && Object.keys(ocrText).length > 0 && (
         <details className="ocr-raw">
-          <summary>TrOCR ham çıktısı (düzeltme öncesi)</summary>
+          <summary>OCR ham çıktısı (düzeltme öncesi)</summary>
           <table className="kv">
             <tbody>
               {Object.entries(ocrText).map(([cell, text]) => (
