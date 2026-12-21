@@ -2,16 +2,21 @@
 
 `StudentDatasetImporter` satırları okuyup kaydetmeyi yönetir; dosya biçimine
 özgü ayrıştırma alt sınıflara bırakılır (soyutlama). Excel desteği gerekirse
-yalnızca yeni bir alt sınıf eklenir.
+yalnızca yeni bir alt sınıf eklenir. Yöneticinin formdan tek tek girdiği öğrenci
+de (`ManualStudentEntry`) aynı sütunlardan ve aynı çevirilerden geçer.
 """
 import csv
 import io
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import IO, Any, ClassVar
 
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
 from django.db import transaction
+from rest_framework.exceptions import ValidationError
 
 from readers.parsing import clean, parse_date, parse_int
 
@@ -74,13 +79,22 @@ class StudentDatasetImporter(ABC):
         return result
 
     def _to_profile_values(self, row: dict[str, str]) -> dict[str, object]:
+        values, errors = self._parse_columns(row)
+        if errors:
+            column = next(iter(errors))
+            raise ValueError(f"'{column}' {self.COLUMNS[column][2]} olmalı.")
+        return values
+
+    def _parse_columns(self, row: dict[str, str]) -> tuple[dict[str, object], dict[str, str]]:
+        """Her sütunu çevirir; çevrilemeyenleri {sütun: tür} olarak ayrıca döndürür."""
         values: dict[str, object] = {}
+        errors: dict[str, str] = {}
         for column, (field_name, parse, kind) in self.COLUMNS.items():
             try:
                 values[field_name] = parse(row.get(column) or "")
-            except ValueError as exc:
-                raise ValueError(f"'{column}' {kind} olmalı.") from exc
-        return values
+            except ValueError:
+                errors[column] = kind
+        return values, errors
 
 
 class CsvStudentImporter(StudentDatasetImporter):
@@ -95,3 +109,91 @@ class CsvStudentImporter(StudentDatasetImporter):
         reader = csv.DictReader(io.StringIO(text), dialect=dialect)
         for row in reader:
             yield {(key or "").strip().lower(): (value or "") for key, value in row.items()}
+
+
+class ManualStudentEntry(StudentDatasetImporter):
+    """Yöneticinin arayüzden tek tek eklediği ya da düzelttiği öğrenci.
+
+    Veri setinde olmayan bir öğrencinin (ör. denetimde getirilen bir Ek-16'nın sahibi) baştan veri seti
+    yüklemeden eklenmesi içindir. Alanlar StudentProfile adlarıyla gelir, CSV sütunlarına çevrilip içe
+    aktarmayla aynı çevirilerden geçer; böylece elle girilen kayıt içe aktarılanla aynı biçimde saklanır.
+    Formdan gelen değerde dosyada yapılmayan birkaç denetim daha yapılır (kimlik no, e-posta, sağlık statüsü).
+    Hatalar alan adıyla döner (DRF ValidationError), arayüz ilgili alanın yanında gösterebilsin.
+    """
+
+    FIELD_TO_COLUMN: ClassVar[dict[str, str]] = {
+        field_name: column for column, (field_name, _, _) in StudentDatasetImporter.COLUMNS.items()
+    }
+    LABELS: ClassVar[dict[str, str]] = {
+        "student_number": "Öğrenci numarası",
+        "first_name": "Ad",
+        "last_name": "Soyad",
+        "department": "Bölüm",
+        "birth_date": "Doğum tarihi",
+        "class_year": "Sınıf",
+        "previous_internship_days": "Önceki staj gün sayısı",
+        "health_status": "Sağlık yardımı statüsü",
+    }
+    KINDS: ClassVar[dict[str, str]] = {"GG.AA.YYYY biçiminde tarih": "GG.AA.YYYY biçiminde bir tarih", "sayı": "bir sayı"}
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self._data = data
+
+    def rows(self, stream: IO[bytes] | None = None) -> Iterator[dict[str, str]]:
+        yield {
+            column: "" if self._data.get(field_name) is None else str(self._data.get(field_name))
+            for field_name, column in self.FIELD_TO_COLUMN.items()
+        }
+
+    @transaction.atomic
+    def create(self) -> StudentProfile:
+        values = self._validated(instance=None)
+        return StudentProfile.objects.create(**values)
+
+    @transaction.atomic
+    def update(self, profile: StudentProfile) -> StudentProfile:
+        values = self._validated(instance=profile)
+        for field_name, value in values.items():
+            setattr(profile, field_name, value)
+        profile.save()
+        return profile
+
+    def _validated(self, instance: StudentProfile | None) -> dict[str, object]:
+        row = next(self.rows())
+        errors: dict[str, list[str]] = {}
+        for column in self.REQUIRED:
+            if not row[column].strip():
+                field_name = self.COLUMNS[column][0]
+                errors[field_name] = [f"{self.LABELS[field_name]} boş bırakılamaz."]
+        values, parse_errors = self._parse_columns(row)
+        for column, kind in parse_errors.items():
+            field_name = self.COLUMNS[column][0]
+            errors.setdefault(field_name, []).append(
+                f"{self.LABELS.get(field_name, column)} {self.KINDS.get(kind, kind)} olmalı."
+            )
+        self._check_extra(values, errors)
+        number = values.get("student_number")
+        if number and "student_number" not in errors:
+            clash = StudentProfile.objects.filter(student_number=number)
+            if instance is not None:
+                clash = clash.exclude(pk=instance.pk)
+            if clash.exists():
+                errors["student_number"] = ["Bu öğrenci numarasıyla kayıtlı bir öğrenci var."]
+        if errors:
+            raise ValidationError(errors)
+        return values
+
+    @staticmethod
+    def _check_extra(values: dict[str, object], errors: dict[str, list[str]]) -> None:
+        national_id = values.get("national_id")
+        if national_id and not re.fullmatch(r"\d{11}", str(national_id)):
+            errors["national_id"] = ["Kimlik numarası 11 haneli olmalı (yabancı uyruklularda 99 ile başlar)."]
+        email = values.get("email")
+        if email:
+            try:
+                validate_email(email)
+            except DjangoValidationError:
+                errors["email"] = ["Geçerli bir e-posta adresi girin."]
+        health = values.get("health_status")
+        if health is not None and not 1 <= int(health) <= 6:
+            errors["health_status"] = ["Sağlık yardımı statüsü 1 ile 6 arasında olmalı."]

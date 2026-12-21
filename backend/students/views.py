@@ -10,10 +10,12 @@ from accounts.permissions import IsAdmin, IsStudent
 
 from .models import StudentProfile
 from .serializers import StudentImportSerializer, StudentProfileSerializer
-from .services import CsvStudentImporter
+from .services import CsvStudentImporter, ManualStudentEntry
 
 
 class StudentProfileViewSet(viewsets.ReadOnlyModelViewSet):
+    """Öğrenci veri seti. Yönetici listeler, CSV içe aktarır, tek öğrenci ekler (POST) ve düzeltir (PATCH/PUT)."""
+
     serializer_class = StudentProfileSerializer
 
     def get_permissions(self) -> list[BasePermission]:
@@ -31,6 +33,21 @@ class StudentProfileViewSet(viewsets.ReadOnlyModelViewSet):
                 | Q(last_name__icontains=search)
             )
         return queryset
+
+    def create(self, request: Request) -> Response:
+        profile = ManualStudentEntry(request.data).create()
+        return Response(self.get_serializer(profile).data, status=status.HTTP_201_CREATED)
+
+    def update(self, request: Request, pk: str | None = None) -> Response:
+        profile = ManualStudentEntry(request.data).update(self.get_object())
+        return Response(self.get_serializer(profile).data)
+
+    def partial_update(self, request: Request, pk: str | None = None) -> Response:
+        # Formdaki her alan gönderilir; eksik gönderilen alan için mevcut değer korunur.
+        current = self.get_serializer(self.get_object()).data
+        merged = {**current, **request.data}
+        profile = ManualStudentEntry(merged).update(self.get_object())
+        return Response(self.get_serializer(profile).data)
 
     @action(detail=False, methods=["get"])
     def me(self, request: Request) -> Response:
