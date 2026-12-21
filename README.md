@@ -25,7 +25,8 @@ Sistem yalnızca Ek-16 işler: farklı bir belge yüklenirse reddedilir.
   "Tamamlandı" olunca Ek-16'daki bilgiler forma otomatik kaydedilir.
 
 **Yönetici (staj komisyonu)**
-- Öğrenci veri setini CSV olarak içe aktarır.
+- Öğrenci veri setini CSV olarak içe aktarır; veri setinde olmayan tek bir öğrenciyi de yönetici "Öğrenci veri seti"
+  sayfasındaki formdan ekleyebilir ya da kaydı düzeltebilir (CSV ile aynı sütunlar ve aynı çeviriler).
 - Başvuruları statü, bölüm, okuma yöntemi (PDF/Word/tarama), Google Form durumu, yükleme ve staj tarihine göre
   filtreler, arar ve sıralar; raporlarını, okunan bilgileri ve geçmişini inceler. Tamamlananlar ayrı sekmededir.
 - "Raporlar" sayfasında statü/bölüm dağılımı, en sık hatalar, en çok hata alan alanlar ve okuma yöntemlerini görür;
@@ -244,6 +245,8 @@ Tüm yanıtlar JSON biçimindedir. Hatalar her zaman `{"detail": "...", "errors"
 | POST | `/api/documents/{id}/reject/` | yönetici | `{note}` ile geri çevir |
 | GET | `/api/students/?q=` | yönetici | öğrenci listesi |
 | POST | `/api/students/import/` | yönetici | CSV içe aktar |
+| POST | `/api/students/` | yönetici | tek öğrenci ekle |
+| PATCH | `/api/students/{id}/` | yönetici | öğrenci kaydını düzelt |
 | GET | `/api/students/me/` | öğrenci | kendi profili |
 
 ## Klasör yapısı
@@ -252,7 +255,7 @@ Tüm yanıtlar JSON biçimindedir. Hatalar her zaman `{"detail": "...", "errors"
 backend/
   config/            ayarlar, URL'ler, JSON hata biçimi
   accounts/          kullanıcı, roller (ROLE_STUDENT, ROLE_ADMIN), izin sınıfları
-  students/          öğrenci profili, CSV içe aktarma
+  students/          öğrenci profili, CSV içe aktarma, tek öğrenci ekleme
   documents/         belge modeli, statü akışı, erişim politikaları, servisler, staj günü hesabı,
                      arka plan işleme, filtreler, yönetici raporları
   validation/        denetim kuralları, denetim motoru, rapor

@@ -17,6 +17,7 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "full_name",
+            "national_id",
             "department",
             "class_year",
             "email",

@@ -416,3 +416,12 @@ button.warning {
 .modal h2 {
   margin-top: 0;
 }
+
+.field-error {
+  color: var(--danger);
+  font-size: 0.8rem;
+}
+
+[aria-invalid='true'] {
+  border-color: var(--danger);
+}
